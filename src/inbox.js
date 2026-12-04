@@ -264,11 +264,15 @@
     if (op !== "add" && !externalId && !match) return fail("externalId manquant");
     if (op !== "delete" && !item) return fail("objet item manquant");
     if (op === "update" && item && !hasChange(item)) return fail("modification vide");
-    return { ok: true, request: { op, target, externalId, source: source.value, item, match } };
+    const request = { op, target, externalId, source: source.value, item, match };
+    if (raw.category != null) request.category = raw.category;
+    if (raw.parent != null) request.parent = raw.parent;
+    if (raw.merchant != null) request.merchant = raw.merchant;
+    return { ok: true, request };
   }
 
   function hasChange(item) {
-    const keys = ["label", "amount", "month", "kind", "start", "end", "first", "next", "count", "skip"];
+    const keys = ["label", "amount", "month", "kind", "start", "end", "first", "next", "count", "skip", "category", "parent", "merchant", "day", "date", "note"];
     return keys.some((key) => item[key] != null && item[key] !== "");
   }
 
@@ -542,6 +546,169 @@
     return { result: resultOf(request, "ajoute", clean.value, detailOf("income", entry.value), entry.value) };
   }
 
+  function engineApi() {
+    if (typeof module === "object" && module.exports) return require("./engine.js");
+    return root.BudgetEngine;
+  }
+
+  function rulesOf(data) {
+    if (data && Array.isArray(data.groupRules)) return data.groupRules;
+    const api = engineApi();
+    return api && typeof api.defaultGroupRules === "function" ? api.defaultGroupRules() : [];
+  }
+
+  function categoryOf(request) {
+    const item = request.item && typeof request.item === "object" ? request.item : {};
+    const raw = item.category != null && item.category !== "" ? item.category
+      : item.parent != null && item.parent !== "" ? item.parent
+        : request.category != null && request.category !== "" ? request.category
+          : request.parent;
+    return String(raw || "").replace(/\s+/g, " ").trim();
+  }
+
+  function merchantOf(request) {
+    const item = request.item && typeof request.item === "object" ? request.item : {};
+    const raw = item.merchant != null && item.merchant !== "" ? item.merchant : request.merchant;
+    return String(raw || "").replace(/\s+/g, " ").trim().slice(0, 80);
+  }
+
+  function canonicalParent(rules, name) {
+    const key = fold(name);
+    for (const rule of rules || []) {
+      const label = String((rule && rule.label) || "").replace(/\s+/g, " ").trim();
+      if (label && fold(label) === key) return label;
+    }
+    return name;
+  }
+
+  function dayFor(request, month) {
+    const item = request.item && typeof request.item === "object" ? request.item : {};
+    const full = String(item.day || item.date || "").trim();
+    if (/^\d{4}-\d{2}-\d{2}$/.test(full)) return full;
+    return month + "-01";
+  }
+
+  function findMicros(list, externalId) {
+    const hits = [];
+    if (!externalId) return hits;
+    (list || []).forEach((expense, expenseIndex) => {
+      const items = expense && expense.items;
+      if (!Array.isArray(items)) return;
+      items.forEach((item, itemIndex) => {
+        if (item && item.externalId === externalId) hits.push({ expenseIndex, itemIndex, item, expense });
+      });
+    });
+    return hits;
+  }
+
+  function microMonth(expense, item) {
+    return monthOf(item && item.day) || monthOf(expense && expense.month) || monthOf(expense && expense.start);
+  }
+
+  function findParentGroup(list, month, labelKey) {
+    const once = [];
+    const repeat = [];
+    list.forEach((expense, index) => {
+      if (!expense || fold(expense.label) !== labelKey || expense.kind === "installment") return;
+      if (expense.kind === "repeat") {
+        const start = monthOf(expense.start);
+        const end = monthOf(expense.end) || start;
+        if (start && month >= start && (!end || month <= end)) repeat.push(index);
+        return;
+      }
+      if (monthOf(expense.month) === month) once.push(index);
+    });
+    if (once.length > 1 || (!once.length && repeat.length > 1)) return { error: "plusieurs éléments correspondent" };
+    if (once.length === 1) return { index: once[0] };
+    if (repeat.length === 1) return { index: repeat[0] };
+    return { missing: true };
+  }
+
+  function finishParent(list, expense) {
+    if (!expense) return;
+    if (Array.isArray(expense.items) && expense.items.length) {
+      syncOnce(expense);
+      return;
+    }
+    if (expense.kind === "repeat") {
+      if (Array.isArray(expense.items)) delete expense.items;
+      return;
+    }
+    const index = list.indexOf(expense);
+    if (index >= 0) list.splice(index, 1);
+  }
+
+  function insertMicro(list, parentLabel, month, entry) {
+    const parent = findParentGroup(list, month, fold(parentLabel));
+    if (parent.error) return parent;
+    if (!parent.missing && parent.index != null) {
+      const expense = list[parent.index];
+      seedItems(expense, month);
+      expense.items.push(entry);
+      syncOnce(expense);
+      return { expense };
+    }
+    list.push({
+      kind: "once",
+      label: parentLabel,
+      amount: entry.amount,
+      month,
+      items: [entry],
+    });
+    return { expense: list[list.length - 1], created: true };
+  }
+
+  function sameMicro(hit, built, parentLabel) {
+    if (Number(hit.item.amount) !== Number(built.amount)) return false;
+    if (fold(hit.item.note) !== fold(built.label)) return false;
+    if (microMonth(hit.expense, hit.item) !== built.month) return false;
+    if (parentLabel && fold(hit.expense.label) !== fold(parentLabel)) return false;
+    return true;
+  }
+
+  function addGrouped(data, list, request, built) {
+    const explicit = categoryOf(request);
+    let parentLabel = "";
+    if (explicit) {
+      const named = cleanLabel(explicit);
+      if (!named.ok) return named;
+      parentLabel = canonicalParent(rulesOf(data), named.value);
+    } else {
+      const merchant = merchantOf(request);
+      const texts = [built.label];
+      if (merchant) texts.push(merchant);
+      const api = engineApi();
+      const found = api && api.matchGroup ? api.matchGroup(rulesOf(data), texts) : null;
+      if (found) parentLabel = found.label;
+    }
+    const micros = findMicros(list, request.externalId);
+    if (micros.length > 1) return { error: "plusieurs éléments avec cet externalId" };
+    if (micros.length === 1) {
+      const hit = micros[0];
+      if (sameMicro(hit, built, parentLabel)) {
+        return { result: resultOf(request, "deja", built.label, "déjà présente, rien ajouté", built, { parent: hit.expense.label }) };
+      }
+      return { error: "déjà présente avec d'autres valeurs, envoie une modification" };
+    }
+    if (!parentLabel) return null;
+    const named = cleanLabel(parentLabel);
+    if (!named.ok) return named;
+    const blocked = protectedHit(data, named.value);
+    if (blocked) return { result: resultOf(request, "ignore", named.value, ignoreDetail(blocked), built) };
+    const entry = {
+      day: dayFor(request, built.month),
+      note: built.label,
+      amount: built.amount,
+      externalId: request.externalId || "",
+      source: request.source || "inbox",
+    };
+    const merchant = merchantOf(request);
+    if (merchant) entry.merchant = merchant;
+    const placed = insertMicro(list, named.value, built.month, entry);
+    if (placed.error) return placed;
+    return { result: resultOf(request, "ajoute", built.label, "", built, { parent: placed.expense.label }) };
+  }
+
   function addOne(data, draft, list, request) {
     if (request.target === "expense" && request.item && request.item.entry) return addEntry(data, list, request);
     const meta = { externalId: request.externalId, source: request.source };
@@ -557,6 +724,10 @@
       }
       return { error: "déjà présente avec d'autres valeurs, envoie une modification" };
     }
+    if (request.target === "expense" && (built.value.kind || "once") === "once") {
+      const grouped = addGrouped(data, list, request, built.value);
+      if (grouped) return grouped;
+    }
     if (request.target === "expense") {
       const hit = protectedHit(data, built.value.label);
       if (hit) return { result: resultOf(request, "ignore", built.value.label, ignoreDetail(hit), built.value) };
@@ -570,10 +741,84 @@
     return "correspond au remboursement « " + hit.name + " »";
   }
 
+  function updateMicro(data, list, request, found) {
+    const item = request.item || {};
+    const expense = found.expense;
+    const micro = found.item;
+    let amount = Number(micro.amount) || 0;
+    if (item.amount != null && item.amount !== "") {
+      const parsed = positive(item.amount);
+      if (parsed == null) return fail("montant invalide");
+      amount = parsed;
+    }
+    let note = micro.note || "";
+    const nextNote = item.label != null && String(item.label).trim() !== "" ? item.label : item.note;
+    if (nextNote != null && String(nextNote).trim() !== "") {
+      const named = cleanLabel(nextNote);
+      if (!named.ok) return named;
+      note = named.value;
+    }
+    let month = microMonth(expense, micro);
+    if (item.month != null && item.month !== "") {
+      month = monthOf(item.month);
+      if (!month) return fail("mois invalide (AAAA-MM)");
+    }
+    let day = String(micro.day || "").slice(0, 10);
+    if (item.day || item.date) {
+      const full = String(item.day || item.date).trim();
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(full)) return fail("mois invalide (AAAA-MM)");
+      day = full;
+      if (!(item.month != null && item.month !== "")) month = monthOf(day) || month;
+    } else if (month && !String(day).startsWith(month)) {
+      day = month + "-01";
+    }
+    if (!month) return fail("mois invalide (AAAA-MM)");
+    let parentLabel = expense.label;
+    const explicit = categoryOf(request);
+    if (explicit) {
+      const named = cleanLabel(explicit);
+      if (!named.ok) return named;
+      parentLabel = canonicalParent(rulesOf(data), named.value);
+    }
+    const samePlace = fold(expense.label) === fold(parentLabel) && microMonth(expense, micro) === month;
+    if (samePlace) {
+      micro.amount = amount;
+      micro.note = note;
+      micro.day = day;
+      const merchant = merchantOf(request);
+      if (merchant) micro.merchant = merchant;
+      syncOnce(expense);
+      return { result: resultOf(request, "modifie", note, "modifiée", { amount }, { parent: expense.label }) };
+    }
+    const blocked = protectedHit(data, parentLabel);
+    if (blocked) return { result: resultOf(request, "ignore", parentLabel, ignoreDetail(blocked), { amount }) };
+    const moved = {
+      day,
+      note,
+      amount,
+      externalId: micro.externalId || request.externalId || "",
+      source: micro.source || request.source || "inbox",
+    };
+    const merchant = merchantOf(request) || micro.merchant || "";
+    if (merchant) moved.merchant = merchant;
+    expense.items.splice(found.itemIndex, 1);
+    finishParent(list, expense);
+    const placed = insertMicro(list, parentLabel, month, moved);
+    if (placed.error) return placed;
+    return { result: resultOf(request, "modifie", note, "modifiée", { amount }, { parent: placed.expense.label }) };
+  }
+
   function updateOne(data, list, request) {
     const place = locate(list, request);
     if (place.error) return place;
-    if (place.missing || place.index == null) return { error: "introuvable" };
+    if (place.missing || place.index == null) {
+      if (request.target === "expense" && request.externalId) {
+        const micros = findMicros(list, request.externalId);
+        if (micros.length > 1) return { error: "plusieurs éléments avec cet externalId" };
+        if (micros.length === 1) return updateMicro(data, list, request, micros[0]);
+      }
+      return { error: "introuvable" };
+    }
     const existing = list[place.index];
     const meta = { externalId: request.externalId || existing.externalId, source: request.source || existing.source || "inbox" };
     if (!meta.externalId) return { error: "externalId manquant" };
@@ -596,6 +841,19 @@
     const place = locate(list, request);
     if (place.error) return place;
     if (place.missing || place.index == null) {
+      if (request.target === "expense" && request.externalId) {
+        const micros = findMicros(list, request.externalId);
+        if (micros.length > 1) return { error: "plusieurs éléments avec cet externalId" };
+        if (micros.length === 1) {
+          const hit = micros[0];
+          const note = hit.item.note || hit.expense.label;
+          const amount = hit.item.amount;
+          const parent = hit.expense.label;
+          hit.expense.items.splice(hit.itemIndex, 1);
+          finishParent(list, hit.expense);
+          return { result: resultOf(request, "supprime", note, "supprimée", { amount }, { parent }) };
+        }
+      }
       const label = (request.match && request.match.label) || request.externalId || "élément";
       return { result: resultOf(request, "absent", label, "déjà absente") };
     }
@@ -611,8 +869,8 @@
     return eur(amount);
   }
 
-  function resultOf(request, status, label, detail, item) {
-    return {
+  function resultOf(request, status, label, detail, item, extra) {
+    const result = {
       status,
       target: request.target,
       externalId: request.externalId || "",
@@ -620,11 +878,16 @@
       detail: detail || "",
       money: moneyLabel(item),
     };
+    if (extra && extra.parent) result.parent = extra.parent;
+    return result;
   }
 
   function lineFor(result) {
     const name = result.label || result.externalId || "Élément";
     const money = result.money ? " " + result.money : "";
+    if (result.parent && result.status === "ajoute") return name + money + " → " + result.parent;
+    if (result.parent && result.status === "modifie") return name + money + " → " + result.parent + " modifié ✔";
+    if (result.parent && result.status === "supprime") return name + money + " → " + result.parent + " supprimé ✔";
     if (result.status === "ajoute") return name + money + " ajouté ✔";
     if (result.status === "modifie") return name + money + " modifié ✔";
     if (result.status === "supprime") return name + money + " supprimé ✔";
