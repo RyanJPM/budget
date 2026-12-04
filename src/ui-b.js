@@ -630,3 +630,37 @@ async function boot() {
 }
 
 boot();
+
+window.BudgetInboxHost = {
+  ready() {
+    return !!(state && state.store && state.data);
+  },
+  page() {
+    return state.page;
+  },
+  async applyText(text) {
+    const inbox = window.BudgetInbox;
+    if (!inbox) return { ok: false, error: "Import indisponible." };
+    if (!state.store || !state.data) return { ok: false, retry: true, error: "Pas encore ouvert." };
+    const parsed = inbox.parseDocument(text);
+    if (!parsed.ok) return parsed;
+    if (state.editing) commitEditing();
+    activeProfile().data = state.data;
+    const outcome = inbox.applyToStore(state.store, parsed.document, {});
+    if (!outcome.ok) return outcome;
+    const active = activeProfile();
+    if (outcome.profileId === active.id) state.data = active.data;
+    try {
+      await flushStore();
+    } catch (err) {
+      return { ok: false, retry: true, error: "Pas enregistré sur cet ordinateur." };
+    }
+    if (outcome.changed) {
+      const activeEl = document.activeElement;
+      const typing = activeEl && /^(INPUT|TEXTAREA|SELECT)$/.test(activeEl.tagName);
+      if (typing) renderKeepingFocus();
+      else render();
+    }
+    return outcome;
+  },
+};

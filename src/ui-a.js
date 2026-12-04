@@ -88,25 +88,40 @@ function setByPath(obj, path, value) {
   return true;
 }
 
+let saveTail = Promise.resolve();
+
+function writeStore() {
+  const run = saveTail.then(() => {
+    const profile = activeProfile();
+    profile.data = state.data;
+    state.store.activeId = profile.id;
+    if (window.budgetAPI) return window.budgetAPI.save(state.store);
+    localStorage.setItem("budget-local", JSON.stringify(state.store));
+  });
+  saveTail = run.then(() => {
+    const el = document.getElementById("save-state");
+    if (el) {
+      el.textContent = "Enregistré sur cet ordinateur";
+      el.classList.add("on");
+    }
+  }, () => {});
+  return run;
+}
+
 function persist() {
   clearTimeout(state.timer);
-  state.timer = setTimeout(async () => {
-    try {
-      const profile = activeProfile();
-      profile.data = state.data;
-      state.store.activeId = profile.id;
-      if (window.budgetAPI) await window.budgetAPI.save(state.store);
-      else localStorage.setItem("budget-local", JSON.stringify(state.store));
-      const el = document.getElementById("save-state");
-      if (el) {
-        el.textContent = "Enregistré sur cet ordinateur";
-        el.classList.add("on");
-      }
-    } catch (err) {
+  state.timer = setTimeout(() => {
+    writeStore().catch(() => {
       const el = document.getElementById("save-state");
       if (el) el.textContent = "Pas enregistré";
-    }
+    });
   }, 160);
+}
+
+function flushStore() {
+  clearTimeout(state.timer);
+  state.timer = null;
+  return writeStore();
 }
 
 function refreshSide(rows) {

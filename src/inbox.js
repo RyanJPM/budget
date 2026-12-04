@@ -1,0 +1,538 @@
+/* Demandes JSON (dépense ou vente). N'écrit pas le fichier budget : l'interface applique puis enregistre. */
+(function (root, factory) {
+  const api = factory();
+  if (typeof module === "object" && module.exports) module.exports = api;
+  else root.BudgetInbox = api;
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  const MAX_REQUESTS = 30;
+  const OPS = { add: "add", ajouter: "add", update: "update", modifier: "update", delete: "delete", supprimer: "delete" };
+  const TARGETS = { expense: "expense", depense: "expense", dépense: "expense", sale: "sale", vente: "sale" };
+  const KINDS = {
+    once: "once",
+    repeat: "repeat",
+    installment: "installment",
+    prelevement: "installment",
+    prélèvement: "installment",
+  };
+
+  function round2(n) {
+    const x = Number(n) || 0;
+    const sign = x < 0 ? -1 : 1;
+    return (sign * Math.round((Math.abs(x) + 1e-8) * 100)) / 100;
+  }
+
+  function fail(error) {
+    return { ok: false, error };
+  }
+
+  function fold(value) {
+    return String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function looksLikeRequest(text) {
+    return /"op"\s*:/.test(String(text || "")) || /"requests"\s*:/.test(String(text || ""));
+  }
+
+  function tokenAccepted(expected, presented) {
+    if (!expected) return true;
+    const a = String(presented || "");
+    const b = String(expected);
+    let diff = a.length === b.length ? 0 : 1;
+    const n = Math.max(a.length, b.length);
+    for (let i = 0; i < n; i++) {
+      const left = i < a.length ? a.charCodeAt(i) : 0;
+      const right = i < b.length ? b.charCodeAt(i) : 0;
+      diff |= left ^ right;
+    }
+    return diff === 0;
+  }
+
+  function cleanSource(value, fallback) {
+    if (value == null || String(value).trim() === "") return { ok: true, value: fallback || "inbox" };
+    const text = String(value).trim();
+    if (text.length > 40 || !/^[\p{L}\p{N} ._'’-]+$/u.test(text)) return fail("source invalide");
+    return { ok: true, value: text };
+  }
+
+  function cleanId(value) {
+    if (value == null) return "";
+    const text = String(value).trim();
+    if (!text) return "";
+    if (text.length > 80 || /[\u0000-\u001f]/.test(text)) return null;
+    return text;
+  }
+
+  function cleanLabel(value) {
+    const text = String(value || "").replace(/\s+/g, " ").trim();
+    if (!text) return fail("nom manquant");
+    if (text.length > 80) return fail("nom manquant");
+    return { ok: true, value: text };
+  }
+
+  function monthOf(value) {
+    const match = String(value || "").trim().match(/^(\d{4})-(\d{2})/);
+    if (!match) return null;
+    const month = Number(match[2]);
+    if (month < 1 || month > 12) return null;
+    return match[1] + "-" + match[2];
+  }
+
+  function moneyOf(value) {
+    if (typeof value === "number" && Number.isFinite(value)) return round2(value);
+    if (typeof value !== "string") return null;
+    const text = value.replace(/[\s\u00a0\u202f€$]/g, "").replace(",", ".");
+    if (!/^\d+(\.\d+)?$/.test(text)) return null;
+    return round2(Number(text));
+  }
+
+  function positive(value) {
+    const amount = moneyOf(value);
+    if (amount == null || amount <= 0 || amount > 1e9) return null;
+    return amount;
+  }
+
+  function canonOp(value) {
+    return OPS[fold(value)] || "";
+  }
+
+  function canonTarget(value) {
+    return TARGETS[fold(value)] || "";
+  }
+
+  function canonKind(value) {
+    if (value == null || String(value).trim() === "") return "once";
+    return KINDS[fold(value)] || "";
+  }
+
+  function readSkip(value) {
+    if (value == null) return { ok: true, value: null };
+    if (!Array.isArray(value)) return fail("mois invalide (AAAA-MM)");
+    const out = [];
+    for (const item of value) {
+      const month = monthOf(item);
+      if (!month) return fail("mois invalide (AAAA-MM)");
+      if (out.indexOf(month) < 0) out.push(month);
+    }
+    return { ok: true, value: out };
+  }
+
+  function buildExpense(item, meta) {
+    const label = cleanLabel(item.label);
+    if (!label.ok) return label;
+    const kind = canonKind(item.kind);
+    if (!kind) return fail("type inconnu");
+    const skip = readSkip(item.skip);
+    if (!skip.ok) return skip;
+    const base = { kind, label: label.value, externalId: meta.externalId, source: meta.source };
+    if (skip.value && skip.value.length) base.skip = skip.value;
+    if (kind === "once") {
+      const amount = positive(item.amount);
+      const month = monthOf(item.month);
+      if (amount == null) return fail("montant invalide");
+      if (!month) return fail("mois invalide (AAAA-MM)");
+      base.amount = amount;
+      base.month = month;
+      return { ok: true, value: base };
+    }
+    if (kind === "repeat") {
+      const amount = positive(item.amount);
+      const start = monthOf(item.start || item.month);
+      const end = monthOf(item.end);
+      if (amount == null) return fail("montant invalide");
+      if (!start) return fail("mois invalide (AAAA-MM)");
+      if (!end) return fail("dernier mois manquant");
+      if (end < start) return fail("dernier mois avant le début");
+      base.amount = amount;
+      base.start = start;
+      base.end = end;
+      return { ok: true, value: base };
+    }
+    const first = moneyOf(item.first);
+    const next = item.next == null || item.next === "" ? first : moneyOf(item.next);
+    const start = monthOf(item.start || item.month);
+    const count = Number(item.count);
+    if (first == null || first < 0 || next == null || next < 0) return fail("montant invalide");
+    if (first <= 0 && next <= 0) return fail("montant invalide");
+    if (!start) return fail("mois invalide (AAAA-MM)");
+    if (!Number.isInteger(count) || count < 0 || count > 240) return fail("nombre invalide");
+    base.start = start;
+    base.first = first;
+    base.next = next;
+    base.count = count;
+    return { ok: true, value: base };
+  }
+
+  function buildSale(item, meta) {
+    const label = cleanLabel(item.label);
+    if (!label.ok) return label;
+    const amount = positive(item.amount);
+    const month = monthOf(item.month);
+    if (amount == null) return fail("montant invalide");
+    if (!month) return fail("mois invalide (AAAA-MM)");
+    return { ok: true, value: { label: label.value, amount, month, externalId: meta.externalId, source: meta.source } };
+  }
+
+  function buildItem(target, item, meta) {
+    if (!item || typeof item !== "object" || Array.isArray(item)) return fail("objet item manquant");
+    if (target === "sale") return buildSale(item, meta);
+    return buildExpense(item, meta);
+  }
+
+  function signature(target, item) {
+    if (target === "sale") {
+      return JSON.stringify({ label: item.label, amount: item.amount, month: item.month });
+    }
+    return JSON.stringify({
+      kind: item.kind || "once",
+      label: item.label,
+      amount: item.amount,
+      month: item.month,
+      start: item.start,
+      end: item.end,
+      first: item.first,
+      next: item.next,
+      count: item.count,
+      skip: item.skip || [],
+    });
+  }
+
+  function parseDocument(input) {
+    let data = input;
+    if (typeof input === "string") {
+      const trimmed = input.replace(/^\uFEFF/, "").trim();
+      if (!trimmed) return fail("fichier vide");
+      try {
+        data = JSON.parse(trimmed);
+      } catch (err) {
+        return fail("JSON illisible");
+      }
+    }
+    if (!data || typeof data !== "object" || Array.isArray(data)) return fail("document invalide");
+    if (data.version != null && data.version !== 1) return fail("version non prise en charge");
+    if (!data.op && !data.requests) return { ok: false, ignore: true, error: "pas une demande" };
+    const source = cleanSource(data.source, "inbox");
+    if (!source.ok) return source;
+    const profile = data.profile == null ? "" : String(data.profile).trim();
+    if (profile.length > 80) return fail("profil introuvable");
+    const token = data.token == null ? "" : String(data.token);
+    const raws = Array.isArray(data.requests) ? data.requests : [data];
+    if (!raws.length) return fail("aucune demande");
+    if (raws.length > MAX_REQUESTS) return fail("trop de demandes");
+    const requests = [];
+    for (const raw of raws) {
+      const one = normalizeRequest(raw, source.value);
+      if (!one.ok) return one;
+      requests.push(one.request);
+    }
+    return { ok: true, document: { version: 1, source: source.value, profile, token, requests } };
+  }
+
+  function normalizeRequest(raw, inheritedSource) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fail("demande invalide");
+    const op = canonOp(raw.op);
+    if (!op) return fail("opération inconnue");
+    const target = canonTarget(raw.target);
+    if (!target) return fail("cible inconnue");
+    const source = cleanSource(raw.source, inheritedSource);
+    if (!source.ok) return source;
+    const fromItem = raw.item && typeof raw.item === "object" ? raw.item.externalId : "";
+    const externalId = cleanId(raw.externalId != null ? raw.externalId : fromItem);
+    if (externalId == null) return fail("externalId invalide");
+    const item = raw.item && typeof raw.item === "object" && !Array.isArray(raw.item) ? raw.item : null;
+    const match = raw.match && typeof raw.match === "object" && !Array.isArray(raw.match) ? raw.match : null;
+    if (op === "add" && !externalId) return fail("externalId manquant");
+    if (op !== "add" && !externalId && !match) return fail("externalId manquant");
+    if (op !== "delete" && !item) return fail("objet item manquant");
+    if (op === "update" && item && !hasChange(item)) return fail("modification vide");
+    return { ok: true, request: { op, target, externalId, source: source.value, item, match } };
+  }
+
+  function hasChange(item) {
+    const keys = ["label", "amount", "month", "kind", "start", "end", "first", "next", "count", "skip"];
+    return keys.some((key) => item[key] != null && item[key] !== "");
+  }
+
+  function listKey(target) {
+    return target === "sale" ? "sales" : "expenses";
+  }
+
+  function nameHits(foldedLabel, rawName) {
+    const name = fold(rawName);
+    if (name.length < 2) return false;
+    if (foldedLabel === name) return true;
+    if (name.length < 3) return false;
+    return (" " + foldedLabel + " ").includes(" " + name + " ");
+  }
+
+  function protectedHit(data, label) {
+    const folded = fold(label);
+    if (!folded) return null;
+    for (const charge of data.charges || []) {
+      const name = String((charge && charge.name) || "").trim();
+      if (name && nameHits(folded, name)) return { kind: "charge", name };
+    }
+    const debts = [];
+    for (const debt of data.debts || []) debts.push(String((debt && debt.person) || "").trim());
+    for (const loan of data.loans || []) debts.push(String((loan && loan.label) || "").trim());
+    for (const name of debts) {
+      if (name && nameHits(folded, name)) return { kind: "dette", name };
+    }
+    return null;
+  }
+
+  function locate(list, request) {
+    if (request.externalId) {
+      const hits = [];
+      list.forEach((item, index) => {
+        if (item && item.externalId === request.externalId) hits.push(index);
+      });
+      if (hits.length > 1) return { error: "plusieurs éléments avec cet externalId" };
+      if (hits.length === 1) return { index: hits[0], how: "externalId" };
+    }
+    if (!request.match) return { missing: true };
+    const label = fold(request.match.label);
+    const month = monthOf(request.match.month);
+    if (!label || !month) return { missing: true };
+    const hits = [];
+    list.forEach((item, index) => {
+      if (!item || item.externalId) return;
+      if (fold(item.label) !== label) return;
+      const when = monthOf(item.month || item.start);
+      if (when === month) hits.push(index);
+    });
+    if (hits.length > 1) return { error: "plusieurs éléments correspondent" };
+    if (hits.length === 1) return { index: hits[0], how: "label" };
+    return { missing: true };
+  }
+
+  function otherListHasId(data, target, externalId) {
+    if (!externalId) return false;
+    const other = target === "sale" ? data.expenses : data.sales;
+    return (other || []).some((item) => item && item.externalId === externalId);
+  }
+
+  function detailOf(target, item) {
+    if (target === "sale") return eur(item.amount) + ", " + item.month;
+    if (item.kind === "repeat") return eur(item.amount) + ", " + item.start + " → " + item.end;
+    if (item.kind === "installment") return "prélèvement " + eur(item.first) + " puis " + eur(item.next) + " × " + item.count;
+    return eur(item.amount) + ", " + item.month;
+  }
+
+  function eur(n) {
+    return new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(Number(n) || 0);
+  }
+
+  function mergeExpense(existing, item, meta) {
+    const next = {
+      kind: existing.kind || "once",
+      label: existing.label,
+      amount: existing.amount,
+      month: existing.month,
+      start: existing.start,
+      end: existing.end,
+      first: existing.first,
+      next: existing.next,
+      count: existing.count,
+    };
+    if (item.kind != null && item.kind !== "") next.kind = item.kind;
+    if (item.label != null && item.label !== "") next.label = item.label;
+    if (item.amount != null && item.amount !== "") next.amount = item.amount;
+    if (item.month != null && item.month !== "") next.month = item.month;
+    if (item.start != null && item.start !== "") next.start = item.start;
+    if (item.end != null && item.end !== "") next.end = item.end;
+    if (item.first != null && item.first !== "") next.first = item.first;
+    if (item.next != null && item.next !== "") next.next = item.next;
+    if (item.count != null && item.count !== "") next.count = item.count;
+    if (item.skip != null) next.skip = item.skip;
+    const kind = canonKind(next.kind);
+    if (kind === "installment" && item.amount != null && item.amount !== "" && (item.next == null || item.next === "")) {
+      next.next = item.amount;
+    }
+    const built = buildExpense(next, meta);
+    if (!built.ok) return built;
+    if (existing.skip && item.skip == null) built.value.skip = existing.skip.slice();
+    return built;
+  }
+
+  function mergeSale(existing, item, meta) {
+    const next = {
+      label: item.label != null && item.label !== "" ? item.label : existing.label,
+      amount: item.amount != null && item.amount !== "" ? item.amount : existing.amount,
+      month: item.month != null && item.month !== "" ? item.month : existing.month,
+    };
+    return buildSale(next, meta);
+  }
+
+  function applyToStore(store, document, options) {
+    const expected = options && options.token ? String(options.token) : "";
+    if (!tokenAccepted(expected, document && document.token)) return fail("jeton refusé");
+    const found = resolveProfile(store, document && document.profile);
+    if (found.error) return fail(found.error);
+    const data = found.profile.data;
+    const beforeExp = Array.isArray(data.expenses) ? data.expenses : [];
+    const beforeSales = Array.isArray(data.sales) ? data.sales : [];
+    const draft = {
+      expenses: JSON.parse(JSON.stringify(beforeExp)),
+      sales: JSON.parse(JSON.stringify(beforeSales)),
+    };
+    const results = [];
+    for (const request of document.requests) {
+      const step = applyOne(data, draft, request);
+      if (step.error) return fail(step.error);
+      results.push(step.result);
+    }
+    const before = JSON.stringify(beforeExp) + "|" + JSON.stringify(beforeSales);
+    const after = JSON.stringify(draft.expenses) + "|" + JSON.stringify(draft.sales);
+    const changed = before !== after;
+    if (changed) {
+      data.expenses = draft.expenses;
+      data.sales = draft.sales;
+    }
+    const lines = results.map(lineFor);
+    return {
+      ok: true,
+      changed,
+      profileId: found.profile.id,
+      profileName: found.profile.name,
+      results,
+      lines,
+      summary: summaryOf(results),
+    };
+  }
+
+  function resolveProfile(store, name) {
+    const profiles = store && Array.isArray(store.profiles) ? store.profiles : [];
+    if (!profiles.length) return { error: "profil introuvable" };
+    if (!name) {
+      const active = profiles.find((profile) => profile.id === store.activeId) || profiles[0];
+      if (!active.data || typeof active.data !== "object") active.data = {};
+      return { profile: active };
+    }
+    const key = fold(name);
+    const hits = profiles.filter((profile) => fold(profile.name) === key);
+    if (hits.length > 1) return { error: "plusieurs profils portent ce nom" };
+    if (!hits.length) return { error: "profil introuvable : " + name };
+    if (!hits[0].data || typeof hits[0].data !== "object") hits[0].data = {};
+    return { profile: hits[0] };
+  }
+
+  function applyOne(data, draft, request) {
+    const key = listKey(request.target);
+    const list = draft[key];
+    if (request.op === "add") return addOne(data, draft, list, request);
+    if (request.op === "update") return updateOne(data, list, request);
+    if (request.op === "delete") return deleteOne(list, request);
+    return { error: "opération inconnue" };
+  }
+
+  function addOne(data, draft, list, request) {
+    const meta = { externalId: request.externalId, source: request.source };
+    const built = buildItem(request.target, request.item, meta);
+    if (!built.ok) return built;
+    if (otherListHasId(draft, request.target, request.externalId)) return { error: "externalId déjà utilisé" };
+    const place = locate(list, request);
+    if (place.error) return place;
+    if (!place.missing && place.index != null) {
+      const existing = list[place.index];
+      if (signature(request.target, existing) === signature(request.target, built.value)) {
+        return { result: resultOf(request, "deja", built.value.label, "déjà présente, rien ajouté") };
+      }
+      return { error: "déjà présente avec d'autres valeurs, envoie une modification" };
+    }
+    if (request.target === "expense") {
+      const hit = protectedHit(data, built.value.label);
+      if (hit) return { result: resultOf(request, "ignore", built.value.label, ignoreDetail(hit)) };
+    }
+    list.push(built.value);
+    return { result: resultOf(request, "ajoute", built.value.label, detailOf(request.target, built.value)) };
+  }
+
+  function ignoreDetail(hit) {
+    if (hit.kind === "charge") return "correspond à la charge « " + hit.name + " »";
+    return "correspond au remboursement « " + hit.name + " »";
+  }
+
+  function updateOne(data, list, request) {
+    const place = locate(list, request);
+    if (place.error) return place;
+    if (place.missing || place.index == null) return { error: "introuvable" };
+    const existing = list[place.index];
+    const meta = { externalId: request.externalId || existing.externalId, source: request.source || existing.source || "inbox" };
+    if (!meta.externalId) return { error: "externalId manquant" };
+    const built = request.target === "sale" ? mergeSale(existing, request.item, meta) : mergeExpense(existing, request.item, meta);
+    if (!built.ok) return built;
+    if (request.target === "expense") {
+      const nextHit = protectedHit(data, built.value.label);
+      const prevHit = protectedHit(data, existing.label);
+      if (nextHit && !prevHit) return { result: resultOf(request, "ignore", built.value.label, ignoreDetail(nextHit)) };
+    }
+    list[place.index] = built.value;
+    return { result: resultOf(request, "modifie", built.value.label, detailOf(request.target, built.value)) };
+  }
+
+  function deleteOne(list, request) {
+    const place = locate(list, request);
+    if (place.error) return place;
+    if (place.missing || place.index == null) {
+      const label = (request.match && request.match.label) || request.externalId || "élément";
+      return { result: resultOf(request, "absent", label, "déjà absente") };
+    }
+    const existing = list[place.index];
+    list.splice(place.index, 1);
+    return { result: resultOf(request, "supprime", existing.label || request.externalId, "supprimée") };
+  }
+
+  function resultOf(request, status, label, detail) {
+    return {
+      status,
+      target: request.target,
+      externalId: request.externalId || "",
+      label: label || "",
+      detail: detail || "",
+    };
+  }
+
+  function lineFor(result) {
+    const name = result.label || result.externalId || "élément";
+    if (result.status === "ajoute") return name + " : ajoutée (" + result.detail + ").";
+    if (result.status === "modifie") return name + " : modifiée (" + result.detail + ").";
+    if (result.status === "supprime") return name + " : supprimée.";
+    if (result.status === "deja") return name + " : déjà présente, rien ajouté.";
+    if (result.status === "ignore") return name + " : ignorée, " + result.detail + ".";
+    if (result.status === "absent") return name + " : déjà absente.";
+    return name + " : " + (result.detail || result.status);
+  }
+
+  function summaryOf(results) {
+    const labels = [
+      ["ajoute", "ajoutée", "ajoutées"],
+      ["modifie", "modifiée", "modifiées"],
+      ["supprime", "supprimée", "supprimées"],
+      ["ignore", "ignorée", "ignorées"],
+      ["deja", "déjà présente", "déjà présentes"],
+      ["absent", "déjà absente", "déjà absentes"],
+    ];
+    const parts = [];
+    for (const [status, one, many] of labels) {
+      const count = results.filter((row) => row.status === status).length;
+      if (!count) continue;
+      parts.push(count + " " + (count > 1 ? many : one));
+    }
+    if (!parts.length) return "Rien à changer.";
+    return parts.join(", ") + ".";
+  }
+
+  return {
+    parseDocument,
+    applyToStore,
+    looksLikeRequest,
+    tokenAccepted,
+    lineFor,
+    summaryOf,
+  };
+});
