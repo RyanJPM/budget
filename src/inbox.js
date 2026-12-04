@@ -271,6 +271,11 @@
     return { ok: true, request };
   }
 
+  function shapeChange(item) {
+    const keys = ["label", "amount", "month", "kind", "start", "end", "first", "next", "count", "skip"];
+    return keys.some((key) => item[key] != null && item[key] !== "");
+  }
+
   function hasChange(item) {
     const keys = ["label", "amount", "month", "kind", "start", "end", "first", "next", "count", "skip", "category", "parent", "merchant", "day", "date", "note"];
     return keys.some((key) => item[key] != null && item[key] !== "");
@@ -820,6 +825,9 @@
       return { error: "introuvable" };
     }
     const existing = list[place.index];
+    if (request.target === "expense" && request.item && !shapeChange(request.item)) {
+      return { result: resultOf(request, "deja", existing.label, "déjà présente, rien ajouté", existing) };
+    }
     const meta = { externalId: request.externalId || existing.externalId, source: request.source || existing.source || "inbox" };
     if (!meta.externalId) return { error: "externalId manquant" };
     const built = request.target === "sale"

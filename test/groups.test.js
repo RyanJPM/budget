@@ -249,6 +249,35 @@ test("modifier et supprimer une micro-transaction par externalId", () => {
   assert.equal(gone.changed, false);
 });
 
+test("une category seule sur une dépense déjà identifiée ne retire pas ses lignes", () => {
+  const data = budget();
+  data.expenses.push({
+    kind: "once",
+    label: "Courses",
+    amount: 42.8,
+    month: "2026-12",
+    externalId: "courses-parent",
+    source: "grok",
+    items: [
+      { day: "2026-12-01", note: "Solde initial", amount: 40 },
+      { day: "2026-12-04", note: "Monster", amount: 2.8, externalId: "grok-monster" },
+    ],
+  });
+  const store = pack(data);
+  const out = applyToStore(store, doc({
+    op: "update",
+    target: "expense",
+    source: "grok",
+    externalId: "courses-parent",
+    item: { category: "Courses" },
+  }));
+  assert.equal(out.ok, true, out.error);
+  assert.equal(out.changed, false);
+  const expense = store.profiles[0].data.expenses[0];
+  assert.equal(expense.items.length, 2);
+  assert.equal(expense.amount, 42.8);
+});
+
 test("sans correspondance de règle, Freezer reste une dépense, et une répétition n’est pas regroupée", () => {
   const data = budget();
   data.groupRules = [{ label: "Courses", keywords: ["Free"] }];
