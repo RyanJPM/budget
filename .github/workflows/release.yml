@@ -19,6 +19,7 @@ jobs:
       - run: if [ -f src/ui-a.js ]; then cat src/ui-a.js src/ui-b.js > src/ui.js; fi
       - run: if [ -f src/v130-css-a.patchpart ]; then cat src/v130-css-a.patchpart src/v130-css-b.patchpart > src/v130-css.patch; git apply src/v130-ui.patch src/v130-css.patch; fi
       - run: if [ -f src/v140-a1.patchpart ]; then cat src/v140-a1.patchpart src/v140-a2.patchpart src/v140-a3.patchpart src/v140-a4.patchpart > src/v140-a.patch; cat src/v140-b1.patchpart src/v140-b2.patchpart src/v140-b3.patchpart src/v140-b4.patchpart src/v140-b5.patchpart > src/v140-b.patch; git apply src/v140-a.patch src/v140-b.patch; fi
+      - run: if [ -f src/v150-version.patch ]; then git apply src/v150-version.patch; fi
       - name: Polices
         run: |
           mkdir -p src/fonts
@@ -37,6 +38,7 @@ jobs:
           grep -q 'id="findbar"' src/index.html
           grep -q 'data-theme="graphite"' src/styles.css
           if grep -q 'data-theme="papier"' src/styles.css; then exit 1; fi
+          node -e "if (require('./package.json').version !== '1.5.0') process.exit(1)"
       - run: npm ci
       - run: npm test
       - run: npm run dist:win
@@ -52,3 +54,6 @@ jobs:
             Un placement sort du compte sans être une dépense. Le total placé reste visible à part.
             Un prêt reçu entre le mois choisi et se rembourse ensuite.
             Ctrl+F, ou le bouton Chercher, cherche un mot sur la page.
+
+            Les demandes reçues se déposent dans le dossier inbox (Réglages, Demandes reçues).
+            Le bouton Importer ouvre un fichier à la main. Le journal indique ce qui est ajouté, modifié, ignoré ou refusé.
