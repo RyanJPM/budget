@@ -6,6 +6,27 @@
       </div><div class="actions"><button type="button" class="text-btn danger" data-action="remove" data-list="exceptions" data-index="${i}">Retirer</button></div></article>`).join("")}
       <div class="actions"><button type="button" class="text-btn" data-action="add" data-list="exceptions">Ajouter un mois</button></div>
     </section>
+    <section class="section">
+      <h2>Petites dépenses</h2>
+      <p class="help">Un achat ponctuel dont le nom contient un de ces mots entiers devient une ligne de la dépense du mois. Les majuscules et les accents ne comptent pas. « Free » ne prend pas « Freezer ». Le total est la somme des lignes.</p>
+      ${(data.groupRules || []).map((rule, i) => `<article class="ex-card">
+        <div class="fields">
+          <label class="field">Catégorie ${text("groupRules." + i + ".label", rule.label, "Courses")}</label>
+        </div>
+        <div class="keyword-list">
+          ${(rule.keywords || []).map((word, j) => `<button type="button" class="keyword-chip" data-action="remove-keyword" data-index="${i}" data-word="${j}">${esc(word)} ×</button>`).join("")}
+        </div>
+        <div class="keyword-add">
+          <input type="text" data-keyword-for="${i}" placeholder="Nouveau mot" aria-label="Nouveau mot pour ${esc(rule.label || "cette catégorie")}">
+          <button type="button" class="text-btn" data-action="add-keyword" data-index="${i}">Ajouter le mot</button>
+        </div>
+        <div class="actions"><button type="button" class="text-btn danger" data-action="remove-group" data-index="${i}">Retirer la catégorie</button></div>
+      </article>`).join("")}
+      <div class="keyword-add">
+        <input type="text" id="new-group-label" placeholder="Nouvelle catégorie" aria-label="Nouvelle catégorie">
+        <button type="button" class="text-btn" data-action="add-group">Ajouter une catégorie</button>
+      </div>
+    </section>
     <section class="section danger-zone">
       <h2>Remise à zéro</h2>
       <p class="help">Efface les chiffres de ce profil seulement. Les autres profils restent.</p>
@@ -80,6 +101,76 @@ function shapeExpense(expense) {
     if (expense.amount == null || expense.amount === "") expense.amount = Number(expense.first) || Number(expense.next) || 0;
     if (!expense.month) expense.month = expense.start || fallback;
   }
+}
+
+function nameKey(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’ʼ]/g, " ")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function attachGrouped(parentLabel, note, amount, month) {
+  const list = state.data.expenses;
+  const key = nameKey(parentLabel);
+  const once = [];
+  const repeat = [];
+  list.forEach((expense, index) => {
+    if (!expense || nameKey(expense.label) !== key || expense.kind === "installment") return;
+    if (expense.kind === "repeat") {
+      const start = String(expense.start || "").slice(0, 7);
+      const end = String(expense.end || expense.start || "").slice(0, 7);
+      if (start && month >= start && (!end || month <= end)) repeat.push(index);
+      return;
+    }
+    if (String(expense.month || "").slice(0, 7) === month) once.push(index);
+  });
+  const localId = "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const rounded = E.round2(amount);
+  const entry = { day: month + "-01", note, amount: rounded, localId };
+  const index = once.length ? once[0] : (repeat.length ? repeat[0] : -1);
+  if (index < 0) {
+    list.push({ kind: "once", label: parentLabel, amount: rounded, month, items: [entry] });
+  } else {
+    const expense = list[index];
+    if (!Array.isArray(expense.items) || !expense.items.length) {
+      const seed = Number(expense.amount) || 0;
+      expense.items = [];
+      if (seed > 0.009) expense.items.push({ day: month + "-01", note: "Solde initial", amount: E.round2(seed) });
+    }
+    expense.items.push(entry);
+    syncExpenseAmount(expense);
+  }
+  const at = index < 0 ? list.length - 1 : index;
+  if (!state.openItems) state.openItems = {};
+  state.openItems[String(at)] = true;
+  state.groupNotice = { localId, parent: list[at].label, note, amount: rounded, month };
+}
+
+function findGrouped() {
+  const notice = state.groupNotice;
+  if (!notice) return null;
+  const expenses = state.data.expenses || [];
+  for (let i = 0; i < expenses.length; i++) {
+    const items = expenses[i].items || [];
+    const j = items.findIndex((item) => item && item.localId === notice.localId);
+    if (j >= 0) return { expense: expenses[i], index: i, itemIndex: j };
+  }
+  return null;
+}
+
+function releaseGrouped() {
+  const found = findGrouped();
+  state.groupNotice = null;
+  if (!found) return;
+  found.expense.items.splice(found.itemIndex, 1);
+  if (!found.expense.items.length) {
+    if (found.expense.kind === "repeat") delete found.expense.items;
+    else state.data.expenses.splice(found.index, 1);
+  } else syncExpenseAmount(found.expense);
 }
 
 function blank(list) {
@@ -312,12 +403,77 @@ function onClick(event) {
     const amount = Number(state.draft.amount) || 0;
     if (!label || !amount) return;
     if (!Array.isArray(state.data.expenses)) state.data.expenses = [];
+    if (!state.draft.end) {
+      const rules = Array.isArray(state.data.groupRules) ? state.data.groupRules : E.defaultGroupRules();
+      const hit = E.matchGroup(rules, [label]);
+      if (hit) {
+        attachGrouped(hit.label, label, amount, row.id);
+        state.draft = { label: "", amount: null, end: "" };
+        persist();
+        render();
+        return;
+      }
+    }
     if (state.draft.end) {
       state.data.expenses.push({ kind: "repeat", label, amount, start: row.id, end: state.draft.end });
     } else {
       state.data.expenses.push({ kind: "once", label, amount, month: row.id });
     }
     state.draft = { label: "", amount: null, end: "" };
+    persist();
+    render();
+    return;
+  }
+  if (kind === "undo-group") {
+    releaseGrouped();
+    persist();
+    render();
+    return;
+  }
+  if (kind === "separate-group") {
+    const notice = state.groupNotice;
+    if (!notice) return;
+    releaseGrouped();
+    if (!Array.isArray(state.data.expenses)) state.data.expenses = [];
+    state.data.expenses.push({ kind: "once", label: notice.note, amount: notice.amount, month: notice.month });
+    persist();
+    render();
+    return;
+  }
+  if (kind === "add-keyword") {
+    const rules = state.data.groupRules || [];
+    const rule = rules[Number(action.dataset.index)];
+    const input = document.querySelector('[data-keyword-for="' + action.dataset.index + '"]');
+    const word = input ? String(input.value || "").replace(/\s+/g, " ").trim() : "";
+    if (rule && word) {
+      if (!Array.isArray(rule.keywords)) rule.keywords = [];
+      const key = nameKey(word);
+      if (!rule.keywords.some((item) => nameKey(item) === key)) rule.keywords.push(word.slice(0, 80));
+    }
+    persist();
+    render();
+    return;
+  }
+  if (kind === "remove-keyword") {
+    const rule = (state.data.groupRules || [])[Number(action.dataset.index)];
+    if (rule && Array.isArray(rule.keywords)) rule.keywords.splice(Number(action.dataset.word), 1);
+    persist();
+    render();
+    return;
+  }
+  if (kind === "add-group") {
+    const input = document.getElementById("new-group-label");
+    const label = input ? String(input.value || "").replace(/\s+/g, " ").trim() : "";
+    if (!label) return;
+    if (!Array.isArray(state.data.groupRules)) state.data.groupRules = [];
+    if (state.data.groupRules.some((rule) => nameKey(rule.label) === nameKey(label))) return;
+    state.data.groupRules.push({ label: label.slice(0, 80), keywords: [] });
+    persist();
+    render();
+    return;
+  }
+  if (kind === "remove-group") {
+    if (Array.isArray(state.data.groupRules)) state.data.groupRules.splice(Number(action.dataset.index), 1);
     persist();
     render();
     return;

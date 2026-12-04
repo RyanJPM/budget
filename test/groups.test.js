@@ -1,5 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
 const { blankBudget, normalize, defaultGroupRules, matchGroup, forecast, eur } = require("../src/engine.js");
 const { parseDocument, applyToStore } = require("../src/inbox.js");
 
@@ -278,4 +280,22 @@ test("sans correspondance de règle, Freezer reste une dépense, et une répéti
   const pizza = store.profiles[0].data.expenses.find((expense) => expense.externalId === "pizza-mois");
   assert.equal(pizza.kind, "repeat");
   assert.equal(pizza.items, undefined);
+});
+
+test("les réglages et la saisie montrent le regroupement", () => {
+  const uiA = fs.readFileSync(path.join(__dirname, "../src/ui-a.js"), "utf8");
+  const uiB = fs.readFileSync(path.join(__dirname, "../src/ui-b.js"), "utf8");
+  const css = fs.readFileSync(path.join(__dirname, "../src/styles.css"), "utf8");
+  assert.match(uiA, /group-notice/);
+  assert.match(uiA, /data-action="undo-group"/);
+  assert.match(uiA, /data-action="separate-group"/);
+  assert.match(uiA, /Garder séparée/);
+  assert.match(uiB, /Petites dépenses/);
+  assert.match(uiB, /data-action="add-keyword"/);
+  assert.match(uiB, /data-action="remove-keyword"/);
+  assert.match(uiB, /data-action="add-group"/);
+  assert.match(uiB, /data-action="remove-group"/);
+  assert.match(uiB, /attachGrouped/);
+  assert.match(css, /\.group-notice/);
+  assert.match(css, /\.keyword-chip/);
 });

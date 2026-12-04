@@ -183,6 +183,18 @@ function ledger(row) {
   });
 }
 
+function groupNoticeHtml() {
+  const notice = state.groupNotice;
+  if (!notice) return "";
+  return `<div class="group-notice">
+    <p>${esc(notice.note)} ${esc(E.eur(notice.amount))} → ${esc(notice.parent)}</p>
+    <div class="actions">
+      <button type="button" class="text-btn" data-action="undo-group">Annuler</button>
+      <button type="button" class="text-btn" data-action="separate-group">Garder séparée</button>
+    </div>
+  </div>`;
+}
+
 function addForm() {
   const draft = state.draft;
   return `<div class="add-spend">
@@ -191,7 +203,8 @@ function addForm() {
       ${month("draft.end", draft.end)}
       <button type="button" class="primary" data-action="add-expense">Ajouter</button>
     </div>
-    <p class="help">Dernier mois vide = une seule fois. Rempli = le même montant chaque mois, comme le bureau.</p>`;
+    <p class="help">Dernier mois vide = une seule fois. Rempli = le même montant chaque mois, comme le bureau. Un nom reconnu dans Petites dépenses est rangé dans cette dépense du mois. Annuler le retire, Garder séparée le laisse à part.</p>
+    ${groupNoticeHtml()}`;
 }
 
 function itemsOpen(index) {
