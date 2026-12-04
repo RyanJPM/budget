@@ -182,6 +182,9 @@ Schéma d’un ajout (une suppression n’a pas besoin d’`item`, une ligne sai
     "op": { "enum": ["add", "update", "delete"] },
     "target": { "enum": ["expense", "sale"] },
     "externalId": { "type": "string" },
+    "category": { "type": "string", "description": "Alias de item.category, dépense du mois pour une dépense ponctuelle." },
+    "parent": { "type": "string", "description": "Alias de category." },
+    "merchant": { "type": "string" },
     "match": {
       "type": "object",
       "properties": {
@@ -200,7 +203,10 @@ Schéma d’un ajout (une suppression n’a pas besoin d’`item`, une ligne sai
         "end": { "type": "string" },
         "first": { "type": "number" },
         "next": { "type": "number" },
-        "count": { "type": "integer" }
+        "count": { "type": "integer" },
+        "category": { "type": "string", "description": "Dépense du mois qui reçoit la ligne. Alias : parent." },
+        "parent": { "type": "string" },
+        "merchant": { "type": "string", "description": "Commerçant, comparé aux mots-clés si category est absent." }
       }
     }
   }
@@ -209,9 +215,70 @@ Schéma d’un ajout (une suppression n’a pas besoin d’`item`, une ligne sai
 
 Un second `add` avec le même `externalId` et les mêmes chiffres ne crée pas de doublon. Pour changer le montant, envoie `update`. Un `add` différent pour le même `externalId` est refusé.
 
+Autre rentrée (argent reçu en plus du salaire, ajouté au mois) :
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "add",
+  "target": "income",
+  "externalId": "grok-action-logement-2026-12",
+  "item": { "label": "Action Logement", "amount": 180, "month": "2026-12" }
+}
+```
+
+Ligne dans une dépense déjà là (par exemple 12 € de plus dans Courses de décembre). Si Courses n’existe pas, la ligne est créée. Le même `externalId` n’ajoute pas la ligne deux fois. S’il y avait déjà un montant sans détail, il devient une ligne « Solde initial », puis la nouvelle s’ajoute.
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "add",
+  "target": "expense",
+  "externalId": "grok-courses-2026-12-04",
+  "match": { "label": "Courses", "month": "2026-12" },
+  "item": {
+    "label": "Courses",
+    "month": "2026-12",
+    "entry": { "day": "2026-12-04", "note": "Carrefour", "amount": 12 }
+  }
+}
+```
+
+Petite dépense rangée dans une dépense du mois (Courses, Laverie, …). `category` est facultatif. `parent` est le même champ. Sans lui, Budget compare le libellé, et le champ facultatif `merchant`, aux mots-clés de Réglages (Petites dépenses) : mot entier, sans tenir compte des majuscules ni des accents. « Free » ne prend pas « Freezer ». S’il n’y a pas de mot, la dépense reste seule, comme avant. La dépense du mois est créée si elle manque. Son montant est la somme des lignes. Le même `externalId` ne crée pas la ligne deux fois. `update` et `delete` avec cet `externalId` modifient ou retirent la ligne, pas une autre dépense.
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "add",
+  "target": "expense",
+  "externalId": "grok-monster-2026-12-04",
+  "item": {
+    "kind": "once",
+    "label": "Monster",
+    "amount": 2.8,
+    "month": "2026-12",
+    "category": "Courses",
+    "merchant": "Carrefour"
+  }
+}
+```
+
+`category` et `parent` peuvent aussi être à côté de `op`, au lieu d’être dans `item`. Ça ne concerne qu’une dépense ponctuelle (`once`). Une répétition ou un prélèvement reste une dépense à part. Le bandeau écrit alors `Monster 2,80 € → Courses`.
+
+Au démarrage, et à chaque lecture du dossier, un bandeau liste ce qui a été ajouté, modifié, supprimé, ignoré ou refusé. On le ferme, il ne bloque pas la page.
+
+Dans Réglages, Autres rentrées est une liste (libellé, mois, montant). L’extra d’un mois différent retire toujours de l’argent.
+
+Sur Ce mois, à côté de Déjà en poche, la case Reporter est cochée : le reste des mois d’avant s’accumule, comme avant. Décoche-la pour voir chaque mois seul, comme s’il partait de 0 €. Ce choix reste sur cet ordinateur, il n’est pas dans le fichier de profil.
+
+Dans Dépenses, Détail ouvre les lignes (jour, note, montant) dont la somme fait le total. Une dépense ancienne, avec seulement un montant, continue de compter tant qu’on n’ajoute pas de ligne.
+
 ## Saisie
 
-Le salaire habituel est touché le mois suivant. Une facture se met dans les charges : n’importe quel nom, pas seulement celles déjà prévues. Premier mois vide : elle est là depuis le début. Un premier mois la fait commencer ce mois-là, et les mois d’avant ne la comptent pas. Une course, un achat ou un prélèvement se met dans les dépenses : une fois, plusieurs mois, ou un premier montant puis des suivants. Les montants acceptent la virgule.
+Le salaire habituel est touché le mois suivant. Une facture se met dans les charges : n’importe quel nom, pas seulement celles déjà prévues. Premier mois vide : elle est là depuis le début. Un premier mois la fait commencer ce mois-là, et les mois d’avant ne la comptent pas. Une course, un achat ou un prélèvement se met dans les dépenses : une fois, plusieurs mois, ou un premier montant puis des suivants. Les montants acceptent la virgule. Si le nom d’un achat ponctuel correspond à une catégorie de Petites dépenses, dans Réglages, il est rangé dans cette dépense du mois. Annuler le retire. Garder séparée le laisse à part.
 
 Sauter un mois, sur une dépense, décale un prélèvement : le mois sauté n’est pas annulé, les suivants avancent d’un cran. Une dépense répétée est seulement en pause ce mois-là. Une dépense unique passe au mois suivant.
 

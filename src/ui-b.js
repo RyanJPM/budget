@@ -6,6 +6,27 @@
       </div><div class="actions"><button type="button" class="text-btn danger" data-action="remove" data-list="exceptions" data-index="${i}">Retirer</button></div></article>`).join("")}
       <div class="actions"><button type="button" class="text-btn" data-action="add" data-list="exceptions">Ajouter un mois</button></div>
     </section>
+    <section class="section">
+      <h2>Petites dépenses</h2>
+      <p class="help">Un achat ponctuel dont le nom contient un de ces mots entiers devient une ligne de la dépense du mois. Les majuscules et les accents ne comptent pas. « Free » ne prend pas « Freezer ». Le total est la somme des lignes.</p>
+      ${(data.groupRules || []).map((rule, i) => `<article class="ex-card">
+        <div class="fields">
+          <label class="field">Catégorie ${text("groupRules." + i + ".label", rule.label, "Courses")}</label>
+        </div>
+        <div class="keyword-list">
+          ${(rule.keywords || []).map((word, j) => `<button type="button" class="keyword-chip" data-action="remove-keyword" data-index="${i}" data-word="${j}">${esc(word)} ×</button>`).join("")}
+        </div>
+        <div class="keyword-add">
+          <input type="text" data-keyword-for="${i}" placeholder="Nouveau mot" aria-label="Nouveau mot pour ${esc(rule.label || "cette catégorie")}">
+          <button type="button" class="text-btn" data-action="add-keyword" data-index="${i}">Ajouter le mot</button>
+        </div>
+        <div class="actions"><button type="button" class="text-btn danger" data-action="remove-group" data-index="${i}">Retirer la catégorie</button></div>
+      </article>`).join("")}
+      <div class="keyword-add">
+        <input type="text" id="new-group-label" placeholder="Nouvelle catégorie" aria-label="Nouvelle catégorie">
+        <button type="button" class="text-btn" data-action="add-group">Ajouter une catégorie</button>
+      </div>
+    </section>
     <section class="section danger-zone">
       <h2>Remise à zéro</h2>
       <p class="help">Efface les chiffres de ce profil seulement. Les autres profils restent.</p>
@@ -82,11 +103,82 @@ function shapeExpense(expense) {
   }
 }
 
+function nameKey(value) {
+  return String(value || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/['’ʼ]/g, " ")
+    .toLowerCase()
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function attachGrouped(parentLabel, note, amount, month) {
+  const list = state.data.expenses;
+  const key = nameKey(parentLabel);
+  const once = [];
+  const repeat = [];
+  list.forEach((expense, index) => {
+    if (!expense || nameKey(expense.label) !== key || expense.kind === "installment") return;
+    if (expense.kind === "repeat") {
+      const start = String(expense.start || "").slice(0, 7);
+      const end = String(expense.end || expense.start || "").slice(0, 7);
+      if (start && month >= start && (!end || month <= end)) repeat.push(index);
+      return;
+    }
+    if (String(expense.month || "").slice(0, 7) === month) once.push(index);
+  });
+  const localId = "m" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  const rounded = E.round2(amount);
+  const entry = { day: month + "-01", note, amount: rounded, localId };
+  const index = once.length ? once[0] : (repeat.length ? repeat[0] : -1);
+  if (index < 0) {
+    list.push({ kind: "once", label: parentLabel, amount: rounded, month, items: [entry] });
+  } else {
+    const expense = list[index];
+    if (!Array.isArray(expense.items) || !expense.items.length) {
+      const seed = Number(expense.amount) || 0;
+      expense.items = [];
+      if (seed > 0.009) expense.items.push({ day: month + "-01", note: "Solde initial", amount: E.round2(seed) });
+    }
+    expense.items.push(entry);
+    syncExpenseAmount(expense);
+  }
+  const at = index < 0 ? list.length - 1 : index;
+  if (!state.openItems) state.openItems = {};
+  state.openItems[String(at)] = true;
+  state.groupNotice = { localId, parent: list[at].label, note, amount: rounded, month };
+}
+
+function findGrouped() {
+  const notice = state.groupNotice;
+  if (!notice) return null;
+  const expenses = state.data.expenses || [];
+  for (let i = 0; i < expenses.length; i++) {
+    const items = expenses[i].items || [];
+    const j = items.findIndex((item) => item && item.localId === notice.localId);
+    if (j >= 0) return { expense: expenses[i], index: i, itemIndex: j };
+  }
+  return null;
+}
+
+function releaseGrouped() {
+  const found = findGrouped();
+  state.groupNotice = null;
+  if (!found) return;
+  found.expense.items.splice(found.itemIndex, 1);
+  if (!found.expense.items.length) {
+    if (found.expense.kind === "repeat") delete found.expense.items;
+    else state.data.expenses.splice(found.index, 1);
+  } else syncExpenseAmount(found.expense);
+}
+
 function blank(list) {
   if (list === "charges") return { name: "", amount: null, shared: false, end: "" };
   if (list === "sales") return { label: "", month: shown(allRows()).id, amount: 0 };
   if (list === "debts") return { person: "", amount: 0, paid: 0, cap: null, mode: "Progressif", settled: false, pause: false, halfBills: false, after: "", start: "" };
   if (list === "receivables") return { person: "", amount: 0, month: "", received: false };
+  if (list === "incomes") return { label: "", amount: null, month: shown(allRows()).id };
   return { month: "", salary: null, extra: null, extraLabel: "", rent: null };
 }
 
@@ -271,18 +363,117 @@ function onClick(event) {
     applyImport(kind === "import-replace");
     return;
   }
+  if (kind === "toggle-items") {
+    const index = String(action.dataset.index);
+    if (!state.openItems) state.openItems = {};
+    state.openItems[index] = !state.openItems[index];
+    render();
+    return;
+  }
+  if (kind === "add-item") {
+    const expense = (state.data.expenses || [])[Number(action.dataset.index)];
+    if (!expense || expense.kind === "installment") return;
+    const month = String(action.dataset.month || expense.month || expense.start || shown(allRows()).id).slice(0, 7);
+    if (!Array.isArray(expense.items) || !expense.items.length) {
+      const seed = Number(expense.amount) || 0;
+      expense.items = [];
+      if (seed > 0.009) expense.items.push({ day: month + "-01", note: "Solde initial", amount: E.round2(seed) });
+    }
+    expense.items.push({ day: month + "-01", note: "", amount: null });
+    syncExpenseAmount(expense);
+    if (!state.openItems) state.openItems = {};
+    state.openItems[action.dataset.index] = true;
+    persist();
+    render();
+    return;
+  }
+  if (kind === "remove-item") {
+    const expense = (state.data.expenses || [])[Number(action.dataset.index)];
+    if (!expense || !Array.isArray(expense.items)) return;
+    expense.items.splice(Number(action.dataset.item), 1);
+    syncExpenseAmount(expense);
+    if (!expense.items.length) delete expense.items;
+    persist();
+    render();
+    return;
+  }
   if (kind === "add-expense") {
     const row = shown(allRows());
     const label = (state.draft.label || "").trim();
     const amount = Number(state.draft.amount) || 0;
     if (!label || !amount) return;
     if (!Array.isArray(state.data.expenses)) state.data.expenses = [];
+    if (!state.draft.end) {
+      const rules = Array.isArray(state.data.groupRules) ? state.data.groupRules : E.defaultGroupRules();
+      const hit = E.matchGroup(rules, [label]);
+      if (hit) {
+        attachGrouped(hit.label, label, amount, row.id);
+        state.draft = { label: "", amount: null, end: "" };
+        persist();
+        render();
+        return;
+      }
+    }
     if (state.draft.end) {
       state.data.expenses.push({ kind: "repeat", label, amount, start: row.id, end: state.draft.end });
     } else {
       state.data.expenses.push({ kind: "once", label, amount, month: row.id });
     }
     state.draft = { label: "", amount: null, end: "" };
+    persist();
+    render();
+    return;
+  }
+  if (kind === "undo-group") {
+    releaseGrouped();
+    persist();
+    render();
+    return;
+  }
+  if (kind === "separate-group") {
+    const notice = state.groupNotice;
+    if (!notice) return;
+    releaseGrouped();
+    if (!Array.isArray(state.data.expenses)) state.data.expenses = [];
+    state.data.expenses.push({ kind: "once", label: notice.note, amount: notice.amount, month: notice.month });
+    persist();
+    render();
+    return;
+  }
+  if (kind === "add-keyword") {
+    const rules = state.data.groupRules || [];
+    const rule = rules[Number(action.dataset.index)];
+    const input = document.querySelector('[data-keyword-for="' + action.dataset.index + '"]');
+    const word = input ? String(input.value || "").replace(/\s+/g, " ").trim() : "";
+    if (rule && word) {
+      if (!Array.isArray(rule.keywords)) rule.keywords = [];
+      const key = nameKey(word);
+      if (!rule.keywords.some((item) => nameKey(item) === key)) rule.keywords.push(word.slice(0, 80));
+    }
+    persist();
+    render();
+    return;
+  }
+  if (kind === "remove-keyword") {
+    const rule = (state.data.groupRules || [])[Number(action.dataset.index)];
+    if (rule && Array.isArray(rule.keywords)) rule.keywords.splice(Number(action.dataset.word), 1);
+    persist();
+    render();
+    return;
+  }
+  if (kind === "add-group") {
+    const input = document.getElementById("new-group-label");
+    const label = input ? String(input.value || "").replace(/\s+/g, " ").trim() : "";
+    if (!label) return;
+    if (!Array.isArray(state.data.groupRules)) state.data.groupRules = [];
+    if (state.data.groupRules.some((rule) => nameKey(rule.label) === nameKey(label))) return;
+    state.data.groupRules.push({ label: label.slice(0, 80), keywords: [] });
+    persist();
+    render();
+    return;
+  }
+  if (kind === "remove-group") {
+    if (Array.isArray(state.data.groupRules)) state.data.groupRules.splice(Number(action.dataset.index), 1);
     persist();
     render();
     return;
@@ -515,6 +706,11 @@ function renderKeepingFocus() {
 }
 
 function onField(event) {
+  if (event.target && event.target.id === "carry-toggle") {
+    writeCarry(!!event.target.checked);
+    render();
+    return;
+  }
   const el = event.target.closest("[data-bind]");
   if (!el) return;
   const type = el.dataset.type || "text";
@@ -539,6 +735,7 @@ function onField(event) {
     else if (parsed.value == null) holdModel = true;
     else value = parsed.value;
   }
+  else if (type === "day") value = String(el.value || "").slice(0, 10);
   else if (type === "text" && el.tagName === "SELECT") value = el.value;
   const bind = el.dataset.bind;
   if (bind === "profile.name") {
@@ -552,6 +749,7 @@ function onField(event) {
     if (bind.startsWith("draft.")) setByPath(state, bind, value);
     else {
       setByPath(state.data, bind, value);
+      if (/^expenses\.\d+\.items\./.test(bind)) syncExpenseAmount(state.data.expenses[Number(bind.split(".")[1])]);
       persist();
     }
   }
@@ -583,7 +781,7 @@ async function boot() {
   }
   state.store = E.openStore(loaded);
   state.data = activeProfile().data;
-  for (const key of ["charges", "debts", "receivables", "exceptions", "expenses", "sales"]) {
+  for (const key of ["charges", "debts", "receivables", "exceptions", "expenses", "sales", "incomes"]) {
     if (!Array.isArray(state.data[key])) state.data[key] = [];
   }
   E.normalize(state.data);

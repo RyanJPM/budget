@@ -113,6 +113,7 @@
     if (!data || typeof data !== "object") return 0;
     if (!Array.isArray(data.expenses)) data.expenses = [];
     if (!Array.isArray(data.charges)) data.charges = [];
+    if (!Array.isArray(data.incomes)) data.incomes = [];
     for (const charge of data.charges) absorbShared(charge);
     let moved = 0;
     if (!data.chargesReady) {
@@ -160,6 +161,7 @@
     }
     delete data.mac;
     delete data.pc;
+    if (!Array.isArray(data.groupRules)) data.groupRules = defaultGroupRules();
   }
 
   function blankBudget(date) {
@@ -174,6 +176,8 @@
       receivables: [],
       exceptions: [],
       expenses: [],
+      incomes: [],
+      groupRules: defaultGroupRules(),
       chargesReady: true,
     };
   }
@@ -254,6 +258,22 @@
     return monthId(addMonths(parsed, delta || 1));
   }
 
+  function itemMonthId(item) {
+    const parsed = parseMonth(item && (item.day || item.date || item.month));
+    return parsed ? monthId(parsed) : "";
+  }
+
+  function itemsAmount(expense, ym) {
+    if (!expense || expense.kind === "installment" || !Array.isArray(expense.items) || !expense.items.length) return null;
+    const id = monthId(ym);
+    const mine = expense.kind === "repeat"
+      ? expense.items.filter((item) => itemMonthId(item) === id)
+      : expense.items;
+    if (expense.kind === "repeat" && !mine.length) return null;
+    if (!mine.length) return null;
+    return round2(mine.reduce((sum, item) => sum + (Number(item.amount) || 0), 0));
+  }
+
   function expenseHits(expense, ym) {
     if (!expense || !(expense.label || "").trim()) return null;
     if (expense.kind === "installment") {
@@ -262,7 +282,8 @@
       return { amount: hit.amount, note: hit.note, index: hit.index };
     }
     if (skipIds(expense).indexOf(monthId(ym)) >= 0) return null;
-    const amount = Number(expense.amount) || 0;
+    const listed = itemsAmount(expense, ym);
+    const amount = listed == null ? (Number(expense.amount) || 0) : listed;
     if (!amount) return null;
     if (expense.kind === "repeat") {
       const start = parseMonth(expense.start);
@@ -290,7 +311,7 @@
     return round2(Math.max(0, (Number(debt.amount) || 0) - (Number(debt.paid) || 0)));
   }
 
-  function forecast(data, today, count) {
+  function forecast(data, today, count, opts) {
     normalize(data);
     const now = today && today.y ? today : todayParts(today);
     const start = parseMonth(data.start) || now;
@@ -301,6 +322,7 @@
     const keep = floor === null || floor === undefined || floor === "" || !Number.isFinite(Number(floor))
       ? 150
       : Number(floor);
+    const carryOff = !!(opts && opts.carry === false);
     const rows = [];
 
     for (let i = 0; i < span; i++) {
@@ -309,6 +331,10 @@
       const openings = carried.slice();
       let halfSum = 0;
       let brut = 0;
+      if (carryOff && i > 0) {
+        rows[i - 1]._holdReste = rows[i - 1].reste;
+        rows[i - 1].reste = 0;
+      }
       const chargesDetail = [];
       for (const charge of data.charges || []) {
         if (!chargeActive(charge, ym)) continue;
@@ -346,6 +372,18 @@
         salesDetail.push({ label: sale.label, amount: round2(price) });
       }
       sales = round2(sales);
+      const incomeDetail = [];
+      let otherIncome = 0;
+      for (const item of data.incomes || []) {
+        const when = parseMonth(item.month);
+        const amount = Number(item.amount) || 0;
+        if (!(item.label || "").trim() || !when || amount <= 0 || cmpMonth(when, ym) !== 0) continue;
+        const rounded = round2(amount);
+        otherIncome += rounded;
+        incomeDetail.push({ label: String(item.label).trim(), amount: rounded });
+      }
+      otherIncome = round2(otherIncome);
+      if (otherIncome) salary = round2(salary + otherIncome);
       let recu = 0;
       const receivedFrom = [];
       for (const row of data.receivables || []) {
@@ -439,7 +477,9 @@
         label: monthTitle(ym),
         status: cmp === 0 ? "current" : cmp < 0 ? "past" : "future",
         payLabel: payLabel(ym),
-        salary: round2(salary),
+        salary: otherIncome ? round2(salary - otherIncome) : round2(salary),
+        incomeDetail,
+        otherIncome,
         mac: sales,
         sales,
         salesDetail,
@@ -462,12 +502,85 @@
         debts: debtRows,
         floor: keep,
       });
+      if (carryOff && i > 0 && "_holdReste" in rows[i - 1]) {
+        rows[i - 1].reste = rows[i - 1]._holdReste;
+        delete rows[i - 1]._holdReste;
+      }
     }
     return rows;
   }
 
   function currentRow(rows) {
     return rows.find((row) => row.status === "current") || rows[0];
+  }
+
+  const DEFAULT_GROUP_RULES = [
+    {
+      label: "Courses",
+      keywords: [
+        "Carrefour", "Carrefour City", "Aldi", "Lidl", "Leclerc", "Auchan", "Intermarché",
+        "Casino", "Franprix", "Monoprix", "Super U", "Picard", "Action", "épicerie", "tabac",
+        "Monster", "boisson", "Uber Eats", "Deliveroo", "Just Eat", "restaurant", "fast-food",
+        "fast food", "McDo", "McDonald", "Burger King", "KFC", "Quick", "O'Tacos", "otacos",
+        "kebab", "pizza", "sushi",
+      ],
+    },
+    {
+      label: "Laverie",
+      keywords: [
+        "laverie", "laundry", "lavomatic", "washing machine", "machine à laver", "séchoir", "pressing",
+      ],
+    },
+  ];
+
+  function defaultGroupRules() {
+    return DEFAULT_GROUP_RULES.map((rule) => ({ label: rule.label, keywords: rule.keywords.slice() }));
+  }
+
+  function matchFold(value) {
+    return String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/['’ʼ]/g, " ")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function escapeRegExp(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function hasWholeWord(text, keyword) {
+    const hay = matchFold(text);
+    const needle = matchFold(keyword);
+    if (!needle || !hay) return false;
+    return new RegExp("(?<![\\p{L}\\p{N}])" + escapeRegExp(needle) + "(?![\\p{L}\\p{N}])", "u").test(hay);
+  }
+
+  function matchGroup(rules, texts) {
+    const sources = (Array.isArray(texts) ? texts : [texts]).filter((text) => String(text || "").trim());
+    if (!sources.length) return null;
+    let best = null;
+    let bestLen = -1;
+    const list = Array.isArray(rules) ? rules : [];
+    for (let r = 0; r < list.length; r++) {
+      const rule = list[r];
+      const label = String((rule && rule.label) || "").replace(/\s+/g, " ").trim();
+      if (!label) continue;
+      const keywords = Array.isArray(rule.keywords) ? rule.keywords : [];
+      for (let k = 0; k < keywords.length; k++) {
+        const raw = keywords[k];
+        const needle = matchFold(raw);
+        if (!needle) continue;
+        if (!sources.some((text) => hasWholeWord(text, raw))) continue;
+        if (needle.length > bestLen) {
+          bestLen = needle.length;
+          best = { label, keyword: String(raw).replace(/\s+/g, " ").trim() };
+        }
+      }
+    }
+    return best;
   }
 
   return {
@@ -485,5 +598,7 @@
     parseMonth,
     installmentAt,
     shiftMonth,
+    defaultGroupRules,
+    matchGroup,
   };
 });
