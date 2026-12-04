@@ -6,7 +6,11 @@
 })(typeof globalThis !== "undefined" ? globalThis : this, function () {
   const MAX_REQUESTS = 30;
   const OPS = { add: "add", ajouter: "add", update: "update", modifier: "update", delete: "delete", supprimer: "delete" };
-  const TARGETS = { expense: "expense", depense: "expense", dépense: "expense", sale: "sale", vente: "sale" };
+  const TARGETS = {
+    expense: "expense", depense: "expense", dépense: "expense",
+    sale: "sale", vente: "sale",
+    income: "income", revenu: "income", rentree: "income", rentrée: "income",
+  };
   const KINDS = {
     once: "once",
     repeat: "repeat",
@@ -177,14 +181,25 @@
     return { ok: true, value: { label: label.value, amount, month, externalId: meta.externalId, source: meta.source } };
   }
 
+  function buildIncome(item, meta) {
+    const label = cleanLabel(item.label);
+    if (!label.ok) return label;
+    const amount = positive(item.amount);
+    const month = monthOf(item.month);
+    if (amount == null) return fail("montant invalide");
+    if (!month) return fail("mois invalide (AAAA-MM)");
+    return { ok: true, value: { label: label.value, amount, month, externalId: meta.externalId, source: meta.source } };
+  }
+
   function buildItem(target, item, meta) {
     if (!item || typeof item !== "object" || Array.isArray(item)) return fail("objet item manquant");
     if (target === "sale") return buildSale(item, meta);
+    if (target === "income") return buildIncome(item, meta);
     return buildExpense(item, meta);
   }
 
   function signature(target, item) {
-    if (target === "sale") {
+    if (target === "sale" || target === "income") {
       return JSON.stringify({ label: item.label, amount: item.amount, month: item.month });
     }
     return JSON.stringify({
@@ -258,7 +273,9 @@
   }
 
   function listKey(target) {
-    return target === "sale" ? "sales" : "expenses";
+    if (target === "sale") return "sales";
+    if (target === "income") return "incomes";
+    return "expenses";
   }
 
   function nameHits(foldedLabel, rawName) {
@@ -312,12 +329,12 @@
 
   function otherListHasId(data, target, externalId) {
     if (!externalId) return false;
-    const other = target === "sale" ? data.expenses : data.sales;
-    return (other || []).some((item) => item && item.externalId === externalId);
+    const keys = ["expenses", "sales", "incomes"].filter((key) => key !== listKey(target));
+    return keys.some((key) => (data[key] || []).some((item) => item && item.externalId === externalId));
   }
 
   function detailOf(target, item) {
-    if (target === "sale") return eur(item.amount) + ", " + item.month;
+    if (target === "sale" || target === "income") return eur(item.amount) + ", " + item.month;
     if (item.kind === "repeat") return eur(item.amount) + ", " + item.start + " → " + item.end;
     if (item.kind === "installment") return "prélèvement " + eur(item.first) + " puis " + eur(item.next) + " × " + item.count;
     return eur(item.amount) + ", " + item.month;
@@ -376,9 +393,11 @@
     const data = found.profile.data;
     const beforeExp = Array.isArray(data.expenses) ? data.expenses : [];
     const beforeSales = Array.isArray(data.sales) ? data.sales : [];
+    const beforeIn = Array.isArray(data.incomes) ? data.incomes : [];
     const draft = {
       expenses: JSON.parse(JSON.stringify(beforeExp)),
       sales: JSON.parse(JSON.stringify(beforeSales)),
+      incomes: JSON.parse(JSON.stringify(beforeIn)),
     };
     const results = [];
     for (const request of document.requests) {
@@ -386,12 +405,13 @@
       if (step.error) return fail(step.error);
       results.push(step.result);
     }
-    const before = JSON.stringify(beforeExp) + "|" + JSON.stringify(beforeSales);
-    const after = JSON.stringify(draft.expenses) + "|" + JSON.stringify(draft.sales);
+    const before = JSON.stringify(beforeExp) + "|" + JSON.stringify(beforeSales) + "|" + JSON.stringify(beforeIn);
+    const after = JSON.stringify(draft.expenses) + "|" + JSON.stringify(draft.sales) + "|" + JSON.stringify(draft.incomes);
     const changed = before !== after;
     if (changed) {
       data.expenses = draft.expenses;
       data.sales = draft.sales;
+      data.incomes = draft.incomes;
     }
     const lines = results.map(lineFor);
     return {
@@ -430,7 +450,100 @@
     return { error: "opération inconnue" };
   }
 
+  function readEntry(raw, externalId, source) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) return fail("objet item manquant");
+    const amount = positive(raw.amount);
+    if (amount == null) return fail("montant invalide");
+    const note = String(raw.note != null ? raw.note : raw.label || "").trim().slice(0, 80);
+    const full = String(raw.day || raw.date || "").trim();
+    let day = "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(full)) day = full;
+    else {
+      const month = monthOf(raw.month || raw.day || raw.date);
+      if (!month) return fail("mois invalide (AAAA-MM)");
+      day = month + "-01";
+    }
+    return { ok: true, value: { day, note, amount, externalId: externalId || "", source: source || "inbox" } };
+  }
+
+  function entryAlready(list, externalId) {
+    if (!externalId) return false;
+    return list.some((expense) => (expense.items || []).some((item) => item && item.externalId === externalId));
+  }
+
+  function parentExpense(list, request, month, label) {
+    if (request.item && request.item.parentId) {
+      const index = list.findIndex((expense) => expense && expense.externalId === request.item.parentId);
+      if (index >= 0) return { index };
+    }
+    if (!label || !month) return { missing: true };
+    const hits = [];
+    list.forEach((expense, index) => {
+      if (!expense || fold(expense.label) !== label || expense.kind === "installment") return;
+      if (expense.kind === "repeat") {
+        const start = monthOf(expense.start);
+        const end = monthOf(expense.end) || start;
+        if (start && month >= start && (!end || month <= end)) hits.push(index);
+        return;
+      }
+      if (monthOf(expense.month) === month) hits.push(index);
+    });
+    if (hits.length > 1) return { error: "plusieurs éléments correspondent" };
+    if (hits.length === 1) return { index: hits[0] };
+    return { missing: true };
+  }
+
+  function seedItems(expense, month) {
+    if (!Array.isArray(expense.items)) expense.items = [];
+    if (expense.items.length) return;
+    const seed = Number(expense.amount) || 0;
+    if (seed > 0.009) {
+      expense.items.push({ day: month + "-01", note: "Solde initial", amount: round2(seed) });
+    }
+  }
+
+  function syncOnce(expense) {
+    if (!expense || expense.kind === "repeat" || expense.kind === "installment") return;
+    if (!Array.isArray(expense.items)) return;
+    expense.amount = round2(expense.items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0));
+  }
+
+  function addEntry(data, list, request) {
+    const month = monthOf((request.match && request.match.month) || request.item.month || request.item.entry.day || request.item.entry.month);
+    const labelText = (request.match && request.match.label) || request.item.label;
+    const label = fold(labelText);
+    const entry = readEntry(request.item.entry, request.externalId, request.source);
+    if (!entry.ok) return entry;
+    if (!month) return fail("mois invalide (AAAA-MM)");
+    if (entryAlready(list, request.externalId)) {
+      return { result: resultOf(request, "deja", labelText || entry.value.note, "déjà présente, rien ajouté", entry.value) };
+    }
+    const parent = parentExpense(list, request, month, label);
+    if (parent.error) return parent;
+    if (!parent.missing && parent.index != null) {
+      const expense = list[parent.index];
+      seedItems(expense, month);
+      expense.items.push(entry.value);
+      syncOnce(expense);
+      return { result: resultOf(request, "ajoute", expense.label, detailOf("income", entry.value), entry.value) };
+    }
+    const clean = cleanLabel(labelText);
+    if (!clean.ok) return clean;
+    const hit = protectedHit(data, clean.value);
+    if (hit) return { result: resultOf(request, "ignore", clean.value, ignoreDetail(hit), entry.value) };
+    list.push({
+      kind: "once",
+      label: clean.value,
+      amount: entry.value.amount,
+      month,
+      source: request.source,
+      items: [entry.value],
+    });
+    return { result: resultOf(request, "ajoute", clean.value, detailOf("income", entry.value), entry.value) };
+  }
+
   function addOne(data, draft, list, request) {
+    if (request.target === "expense" && request.item && request.item.entry) return addEntry(data, list, request);
     const meta = { externalId: request.externalId, source: request.source };
     const built = buildItem(request.target, request.item, meta);
     if (!built.ok) return built;
@@ -440,16 +553,16 @@
     if (!place.missing && place.index != null) {
       const existing = list[place.index];
       if (signature(request.target, existing) === signature(request.target, built.value)) {
-        return { result: resultOf(request, "deja", built.value.label, "déjà présente, rien ajouté") };
+        return { result: resultOf(request, "deja", built.value.label, "déjà présente, rien ajouté", built.value) };
       }
       return { error: "déjà présente avec d'autres valeurs, envoie une modification" };
     }
     if (request.target === "expense") {
       const hit = protectedHit(data, built.value.label);
-      if (hit) return { result: resultOf(request, "ignore", built.value.label, ignoreDetail(hit)) };
+      if (hit) return { result: resultOf(request, "ignore", built.value.label, ignoreDetail(hit), built.value) };
     }
     list.push(built.value);
-    return { result: resultOf(request, "ajoute", built.value.label, detailOf(request.target, built.value)) };
+    return { result: resultOf(request, "ajoute", built.value.label, detailOf(request.target, built.value), built.value) };
   }
 
   function ignoreDetail(hit) {
@@ -464,15 +577,19 @@
     const existing = list[place.index];
     const meta = { externalId: request.externalId || existing.externalId, source: request.source || existing.source || "inbox" };
     if (!meta.externalId) return { error: "externalId manquant" };
-    const built = request.target === "sale" ? mergeSale(existing, request.item, meta) : mergeExpense(existing, request.item, meta);
+    const built = request.target === "sale"
+      ? mergeSale(existing, request.item, meta)
+      : request.target === "income"
+        ? mergeSale(existing, request.item, meta)
+        : mergeExpense(existing, request.item, meta);
     if (!built.ok) return built;
     if (request.target === "expense") {
       const nextHit = protectedHit(data, built.value.label);
       const prevHit = protectedHit(data, existing.label);
-      if (nextHit && !prevHit) return { result: resultOf(request, "ignore", built.value.label, ignoreDetail(nextHit)) };
+      if (nextHit && !prevHit) return { result: resultOf(request, "ignore", built.value.label, ignoreDetail(nextHit), built.value) };
     }
     list[place.index] = built.value;
-    return { result: resultOf(request, "modifie", built.value.label, detailOf(request.target, built.value)) };
+    return { result: resultOf(request, "modifie", built.value.label, detailOf(request.target, built.value), built.value) };
   }
 
   function deleteOne(list, request) {
@@ -484,28 +601,37 @@
     }
     const existing = list[place.index];
     list.splice(place.index, 1);
-    return { result: resultOf(request, "supprime", existing.label || request.externalId, "supprimée") };
+    return { result: resultOf(request, "supprime", existing.label || request.externalId, "supprimée", existing) };
   }
 
-  function resultOf(request, status, label, detail) {
+  function moneyLabel(item) {
+    if (!item) return "";
+    const amount = item.amount != null ? item.amount : item.first;
+    if (amount == null || !Number.isFinite(Number(amount))) return "";
+    return eur(amount);
+  }
+
+  function resultOf(request, status, label, detail, item) {
     return {
       status,
       target: request.target,
       externalId: request.externalId || "",
       label: label || "",
       detail: detail || "",
+      money: moneyLabel(item),
     };
   }
 
   function lineFor(result) {
-    const name = result.label || result.externalId || "élément";
-    if (result.status === "ajoute") return name + " : ajoutée (" + result.detail + ").";
-    if (result.status === "modifie") return name + " : modifiée (" + result.detail + ").";
-    if (result.status === "supprime") return name + " : supprimée.";
-    if (result.status === "deja") return name + " : déjà présente, rien ajouté.";
-    if (result.status === "ignore") return name + " : ignorée, " + result.detail + ".";
-    if (result.status === "absent") return name + " : déjà absente.";
-    return name + " : " + (result.detail || result.status);
+    const name = result.label || result.externalId || "Élément";
+    const money = result.money ? " " + result.money : "";
+    if (result.status === "ajoute") return name + money + " ajouté ✔";
+    if (result.status === "modifie") return name + money + " modifié ✔";
+    if (result.status === "supprime") return name + money + " supprimé ✔";
+    if (result.status === "deja") return name + " déjà présent";
+    if (result.status === "ignore") return name + " ignoré — " + result.detail;
+    if (result.status === "absent") return name + " déjà absent";
+    return name + " — " + (result.detail || result.status);
   }
 
   function summaryOf(results) {

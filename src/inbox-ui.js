@@ -3,24 +3,51 @@
   let pumping = false;
   let lastStatus = null;
   let started = false;
+  let toastItems = [];
 
   function bridge() {
     return window.budgetAPI || null;
   }
 
-  function showNotice(lines, ok) {
+  function noticeItems(outcome) {
+    if (!outcome || !outcome.ok) {
+      return [{ kind: "bad", text: "Échec ✕ " + ((outcome && outcome.error) || "refusé") }];
+    }
+    const lines = outcome.lines || [];
+    const results = outcome.results || [];
+    if (!lines.length) return [{ kind: "ok", text: outcome.summary || "Demande traitée." }];
+    return lines.map((line, index) => {
+      const status = results[index] && results[index].status;
+      const kind = status === "ignore" || status === "deja" || status === "absent" ? "skip" : "ok";
+      return { kind, text: line };
+    });
+  }
+
+  function showNotice(items) {
     const box = document.getElementById("inbox-notice");
     const text = document.getElementById("inbox-notice-text");
     if (!box || !text) return;
     text.replaceChildren();
-    const rows = lines && lines.length ? lines : ["Demande traitée."];
-    rows.forEach((line) => {
+    const rows = items || [];
+    if (!rows.length) {
+      box.hidden = true;
+      return;
+    }
+    rows.forEach((item) => {
       const p = document.createElement("p");
-      p.textContent = line;
+      const kind = item && item.kind ? item.kind : "ok";
+      p.className = "inbox-line " + kind;
+      p.textContent = typeof item === "string" ? item : item.text;
       text.appendChild(p);
     });
-    box.classList.toggle("bad", !ok);
     box.hidden = false;
+  }
+
+  function pushNotice(items) {
+    const box = document.getElementById("inbox-notice");
+    if (!box || box.hidden) toastItems = [];
+    toastItems = toastItems.concat(items || []);
+    showNotice(toastItems);
   }
 
   function fillLog(list, status) {
@@ -142,7 +169,7 @@
     const api = bridge();
     if (!outcome.ok && outcome.retry) {
       if (fileName && api) await api.inboxRelease(fileName);
-      showNotice([outcome.error || "Pas enregistré."], false);
+      pushNotice([{ kind: "bad", text: "Échec ✕ " + (outcome.error || "Pas enregistré.") }]);
       return;
     }
     const payload = {
@@ -156,10 +183,7 @@
     if (api) {
       lastStatus = inInbox || fileName ? (inInbox ? await api.inboxSettle(payload) : await api.inboxNote(payload)) : lastStatus;
     }
-    const lines = outcome.ok
-      ? (outcome.lines && outcome.lines.length ? outcome.lines : [outcome.summary || "Demande traitée."])
-      : [outcome.error || "Refusé."];
-    showNotice(lines, !!outcome.ok);
+    pushNotice(noticeItems(outcome));
     paint();
   }
 
@@ -189,7 +213,7 @@
     if (!picked || picked.canceled) return;
     if (!picked.ok) {
       if (picked.settled) await refreshStatus();
-      showNotice([picked.error || "Fichier refusé."], false);
+      pushNotice([{ kind: "bad", text: "Échec ✕ " + (picked.error || "Fichier refusé.") }]);
       paint();
       return;
     }
@@ -201,8 +225,8 @@
     const id = event.target && event.target.id;
     const api = bridge();
     if (id === "inbox-notice-close") {
-      const box = document.getElementById("inbox-notice");
-      if (box) box.hidden = true;
+      toastItems = [];
+      showNotice([]);
       return;
     }
     if (id === "inbox-open" || id === "inbox-import") {
@@ -214,7 +238,7 @@
       const result = await api.inboxChooseDir();
       if (result && !result.canceled) {
         lastStatus = result;
-        if (result.error) showNotice([result.error], false);
+        if (result.error) pushNotice([{ kind: "bad", text: "Échec ✕ " + result.error }]);
         paint();
       }
       return;
@@ -228,18 +252,18 @@
       const input = document.getElementById("inbox-token");
       const value = input ? input.value.trim() : "";
       if (!value) {
-        showNotice(["Écris une phrase, ou retire celle qui est enregistrée."], false);
+        pushNotice([{ kind: "bad", text: "Échec ✕ Écris une phrase, ou retire celle qui est enregistrée." }]);
         return;
       }
       lastStatus = await api.inboxSetToken(value);
       if (input) input.value = "";
-      showNotice(["Phrase enregistrée. Les prochains fichiers doivent contenir le même token."], true);
+      pushNotice([{ kind: "ok", text: "Phrase enregistrée. Les prochains fichiers doivent contenir le même token." }]);
       paint();
       return;
     }
     if (id === "inbox-clear-token") {
       lastStatus = await api.inboxSetToken("");
-      showNotice(["Phrase retirée. Le dossier seul suffit de nouveau."], true);
+      pushNotice([{ kind: "ok", text: "Phrase retirée. Le dossier seul suffit de nouveau." }]);
       paint();
     }
   }
@@ -272,6 +296,11 @@
       files.forEach((file) => incoming.push(file));
       pump();
     });
+    if (api.onInboxNotice) {
+      api.onInboxNotice((items) => {
+        if (Array.isArray(items) && items.length) pushNotice(items);
+      });
+    }
     api.inboxReady().then((status) => {
       lastStatus = status;
       paint();

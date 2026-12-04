@@ -205,9 +205,24 @@ function inboxStatus(error) {
   };
 }
 
+let noticeQueue = [];
+let inboxPageReady = false;
+
 function sendInbox(files) {
   if (!win || win.isDestroyed() || !files || !files.length) return;
   win.webContents.send("inbox:pending", files);
+}
+
+function flushNotices() {
+  if (!inboxPageReady || !win || win.isDestroyed() || !noticeQueue.length) return;
+  const batch = noticeQueue.splice(0, noticeQueue.length);
+  win.webContents.send("inbox:notice", batch);
+}
+
+function queueNotice(items) {
+  if (!items || !items.length) return;
+  noticeQueue = noticeQueue.concat(items);
+  flushNotices();
 }
 
 function watchInbox(dir) {
@@ -234,6 +249,12 @@ function scanInbox() {
     return inboxStatus("Dossier inaccessible.");
   }
   for (const row of result.settled) rememberInbox(row);
+  if (result.settled.length) {
+    queueNotice(result.settled.map((row) => ({
+      kind: "bad",
+      text: (row.name || "Fichier") + " refusé ✕ " + (row.error || "échec"),
+    })));
+  }
   sendInbox(result.pending);
   if (inboxWatchDir !== dir) watchInbox(dir);
   if (result.waiting) scheduleInbox(2000);
@@ -253,6 +274,8 @@ function startInbox() {
 ipcMain.handle("inbox:status", () => inboxStatus(""));
 
 ipcMain.handle("inbox:ready", () => {
+  inboxPageReady = true;
+  flushNotices();
   sendInbox(inbox.markReady());
   scheduleInbox(500);
   return inboxStatus("");

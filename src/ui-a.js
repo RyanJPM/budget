@@ -56,8 +56,22 @@ function signed(n) {
   return { text: E.eur(0), cls: "" };
 }
 
+function carryOn() {
+  try {
+    return localStorage.getItem("budget-carry") !== "off";
+  } catch (err) {
+    return true;
+  }
+}
+
+function writeCarry(on) {
+  try {
+    localStorage.setItem("budget-carry", on ? "on" : "off");
+  } catch (err) { /* préférence locale indisponible */ }
+}
+
 function allRows() {
-  return E.forecast(state.data, new Date());
+  return E.forecast(state.data, new Date(), undefined, { carry: carryOn() });
 }
 
 function emptyBudget() {
@@ -148,9 +162,12 @@ function refreshSide(rows) {
 
 function ledger(row) {
   const lines = [
-    ["Déjà en poche", row.report, row.report ? "Reste du mois d'avant." : "Rien à reporter."],
+    ["Déjà en poche", row.report, carryOn() ? (row.report ? "Reste du mois d'avant." : "Rien à reporter.") : "Ce mois part de zéro."],
     [row.payLabel, row.salary, "Touchée ce mois, gagnée le mois d'avant."],
   ];
+  for (const item of row.incomeDetail || []) {
+    lines.push(["Reçu : " + item.label, item.amount, "En plus de la paye, pas un salaire."]);
+  }
   for (const sale of row.salesDetail || []) {
     lines.push(["Vente : " + sale.label, sale.amount, "Encaissé à part, pas mélangé à la paye."]);
   }
@@ -177,18 +194,51 @@ function addForm() {
     <p class="help">Dernier mois vide = une seule fois. Rempli = le même montant chaque mois, comme le bureau.</p>`;
 }
 
+function itemsOpen(index) {
+  return !!(state.openItems && state.openItems[index]);
+}
+
+function syncExpenseAmount(expense) {
+  if (!expense || expense.kind === "installment" || expense.kind === "repeat") return;
+  if (!Array.isArray(expense.items)) return;
+  expense.amount = E.round2(expense.items.reduce((sum, item) => sum + (Number(item.amount) || 0), 0));
+}
+
+function itemEditor(expense, index, monthId) {
+  if (!itemsOpen(index) || !expense || expense.kind === "installment") return "";
+  const items = Array.isArray(expense.items) ? expense.items : [];
+  return `<div class="item-list">
+    ${items.map((item, j) => `<div class="item-row">
+      <input data-bind="expenses.${index}.items.${j}.day" data-type="day" type="date" value="${esc(String(item.day || "").slice(0, 10))}" aria-label="Jour">
+      ${text("expenses." + index + ".items." + j + ".note", item.note || "", "Note")}
+      ${num("expenses." + index + ".items." + j + ".amount", item.amount)}
+      <button type="button" class="text-btn danger" data-action="remove-item" data-index="${index}" data-item="${j}">Retirer</button>
+    </div>`).join("")}
+    <button type="button" class="text-btn" data-action="add-item" data-index="${index}" data-month="${esc(monthId)}">Ajouter une ligne</button>
+    <p class="help">Le total est la somme des lignes. Une dépense qui n’a pas encore de ligne garde son montant.</p>
+  </div>`;
+}
+
 function expenseCard(row) {
   const lines = row.expensesDetail || [];
   return `<article class="card">
     <h2>Dépenses</h2>
-    ${lines.map((item) => `<div class="spend">
-      <span>${esc(item.label)} <em>${esc(item.note)}</em></span>
-      ${num(expenseAmountBind(item, row.id), item.amount)}
+    ${lines.map((item) => {
+      const expense = (state.data.expenses || [])[item.index];
+      const listed = expense && expense.kind !== "installment" && Array.isArray(expense.items) && expense.items.length;
+      return `<div class="spend-block">
+      <div class="spend">
+      <button type="button" class="text-btn spend-name" data-action="toggle-items" data-index="${item.index}">${esc(item.label)} <em>${esc(item.note)}</em></button>
+      ${listed ? `<strong class="num">${esc(E.eur(item.amount))}</strong>` : num(expenseAmountBind(item, row.id), item.amount)}
       <span class="spend-actions">
+        <button type="button" class="text-btn" data-action="toggle-items" data-index="${item.index}">${itemsOpen(item.index) ? "Fermer" : "Détail"}</button>
         <button type="button" class="text-btn" data-action="skip-month" data-index="${item.index}" data-month="${esc(row.id)}">Sauter ${esc(monthWord(row.id))}</button>
         <button type="button" class="text-btn danger" data-action="remove-expense" data-index="${item.index}">Retirer</button>
       </span>
-    </div>`).join("") || '<p class="empty">Rien pour l’instant. Courses et repas dehors s’ajoutent ici, le mois n’est pas fini.</p>'}
+    </div>
+    ${itemEditor(expense, item.index, row.id)}
+    </div>`;
+    }).join("") || '<p class="empty">Rien pour l’instant. Courses et repas dehors s’ajoutent ici, le mois n’est pas fini.</p>'}
     <div class="line total"><span>Total</span><span></span><strong class="num">${esc(E.eur(row.expenses || 0))}</strong></div>
     <p class="help">Sauter un prélèvement le décale : novembre passe en décembre, décembre en janvier. Une dépense répétée saute seulement ce mois. Une dépense unique passe au mois suivant.</p>
     ${addForm()}
@@ -212,7 +262,9 @@ function renderSpend(rows) {
           ${expense.kind === "installment"
             ? `<label class="field">Premier prélèvement ${num("expenses." + i + ".first", expense.first)}</label>
                <label class="field">Prélèvements suivants ${num("expenses." + i + ".next", expense.next)}</label>`
-            : `<label class="field">${expense.kind === "repeat" ? "Montant à chaque fois" : "Montant"} ${num("expenses." + i + ".amount", expense.amount)}</label>`}
+            : (expense.kind !== "repeat" && Array.isArray(expense.items) && expense.items.length
+              ? `<label class="field">Total <strong>${esc(E.eur(expense.amount || 0))}</strong></label>`
+              : `<label class="field">${expense.kind === "repeat" ? "Montant à chaque fois" : "Montant"} ${num("expenses." + i + ".amount", expense.amount)}</label>`)}
           <label class="field">Type <select data-bind="expenses.${i}.kind" data-type="text">
             <option value="once" ${expense.kind === "repeat" || expense.kind === "installment" ? "" : "selected"}>Une fois</option>
             <option value="repeat" ${expense.kind === "repeat" ? "selected" : ""}>Plusieurs fois</option>
@@ -226,6 +278,7 @@ function renderSpend(rows) {
                <label class="field">Dernier mois ${month("expenses." + i + ".end", expense.end)}</label>`
             : `<label class="field">Mois ${month("expenses." + i + ".month", expense.month)}</label>`}
         </div>
+        ${expense.kind !== "installment" ? `<div class="actions"><button type="button" class="text-btn" data-action="toggle-items" data-index="${i}">${itemsOpen(i) ? "Fermer le détail" : "Détail"}</button></div>${itemEditor(expense, i, (expense.month || expense.start || shown(rows).id))}` : ""}
         ${skipEditor(expense, i)}
         <div class="actions"><button type="button" class="text-btn danger" data-action="remove-expense" data-index="${i}">Retirer</button></div>
       </article>`).join("") || '<p class="empty">Aucune dépense.</p>'}
@@ -262,14 +315,15 @@ function renderNow(rows) {
       </div>
     </section>
     ${row.status === "future" ? `<div class="banner">Mois à venir. Aujourd’hui, en ${esc(E.currentRow(rows).label)}, il te reste ${esc(E.eur(E.currentRow(rows).reste))}.</div>` : ""}
-    ${emptyBudget() ? `<div class="banner">Ce profil est vide. Importe un fichier .budget depuis Profil, ou remplis les réglages.</div>` : ""}
+    ${emptyBudget() && !(state.data.incomes || []).length ? `<div class="banner">Ce profil est vide. Importe un fichier .budget depuis Profil, ou remplis les réglages.</div>` : ""}
     <div class="grid">
       <article class="card">
         <h2>Mouvements</h2>
         ${lines.map((line) => {
           const amount = signed(line.amount);
+          const carryBox = line.label === "Déjà en poche" ? `<label class="carry-toggle"><input type="checkbox" id="carry-toggle" ${carryOn() ? "checked" : ""} title="Coché : le reste des mois d’avant est reporté. Décoché : chaque mois part de zéro."> Reporter</label>` : "";
           return `<div class="line">
-            <span>${esc(line.label)}</span>
+            <span>${esc(line.label)}${carryBox}</span>
             <strong class="num ${amount.cls}">${esc(amount.text)}</strong>
             <strong class="num">${esc(E.eur(line.run))}</strong>
             ${line.note ? `<span class="note">${esc(line.note)}</span>` : ""}
@@ -498,6 +552,16 @@ function renderSettings() {
       <div class="actions"><button type="button" class="text-btn" data-action="add" data-list="receivables">Ajouter quelqu’un</button></div>
     </section>
     <section class="section">
+      <h2>Autres rentrées</h2>
+      <p class="help">Argent reçu en plus du salaire, le mois choisi : Action Logement, prime d’activité. Plusieurs lignes possibles. Ce n’est pas une vente, et ce n’est pas l’extra (l’extra retire de l’argent).</p>
+      ${(data.incomes || []).map((item, i) => `<article class="ex-card"><div class="fields">
+        <label class="field">Libellé ${text("incomes." + i + ".label", item.label, "Action Logement, prime…")}</label>
+        <label class="field">Mois ${month("incomes." + i + ".month", item.month)}</label>
+        <label class="field">Montant reçu ${num("incomes." + i + ".amount", item.amount)}</label>
+      </div><div class="actions"><button type="button" class="text-btn danger" data-action="remove" data-list="incomes" data-index="${i}">Retirer</button></div></article>`).join("")}
+      <div class="actions"><button type="button" class="text-btn" data-action="add" data-list="incomes">Ajouter une rentrée</button></div>
+    </section>
+    <section class="section">
       <h2>Un mois différent</h2>
-      <p class="help">Salaire vide = salaire habituel. Loyer vide = loyer habituel. Extra positif = argent déjà sorti.</p>
+      <p class="help">Salaire vide = salaire habituel. Loyer vide = loyer habituel. Extra positif = argent déjà sorti, il est retiré du mois. Pour de l’argent reçu en plus du salaire, utilise Autres rentrées.</p>
       ${data.exceptions.map((row, i) => `<article class="ex-card"><div class="fields">

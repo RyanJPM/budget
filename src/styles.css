@@ -558,3 +558,14 @@ h1.page { margin: 0; font-size: 28px; letter-spacing: -0.03em; }
 .inbox-log { list-style: none; padding: 0; margin: 12px 0 0; }
 .inbox-log li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
 .inbox-path { font-variant-numeric: tabular-nums; word-break: break-all; }
+.inbox-line.skip { color: var(--muted); }
+.inbox-line.bad { color: var(--rose); }
+.carry-toggle { display: inline-flex; align-items: center; gap: 6px; margin-left: 10px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.carry-toggle input { width: 16px; height: 16px; }
+.spend-block { border-bottom: 1px solid var(--line); }
+.spend-name { justify-content: flex-start; text-align: left; }
+.item-list { padding: 0 0 10px; }
+.item-row { display: grid; grid-template-columns: 150px 1fr 120px auto; gap: 8px; align-items: center; margin-top: 8px; }
+@media (max-width: 860px) {
+  .item-row { grid-template-columns: 1fr; }
+}

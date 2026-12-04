@@ -87,6 +87,7 @@ function blank(list) {
   if (list === "sales") return { label: "", month: shown(allRows()).id, amount: 0 };
   if (list === "debts") return { person: "", amount: 0, paid: 0, cap: null, mode: "Progressif", settled: false, pause: false, halfBills: false, after: "", start: "" };
   if (list === "receivables") return { person: "", amount: 0, month: "", received: false };
+  if (list === "incomes") return { label: "", amount: null, month: shown(allRows()).id };
   return { month: "", salary: null, extra: null, extraLabel: "", rent: null };
 }
 
@@ -269,6 +270,40 @@ function onClick(event) {
   }
   if (kind === "import-new" || kind === "import-replace") {
     applyImport(kind === "import-replace");
+    return;
+  }
+  if (kind === "toggle-items") {
+    const index = String(action.dataset.index);
+    if (!state.openItems) state.openItems = {};
+    state.openItems[index] = !state.openItems[index];
+    render();
+    return;
+  }
+  if (kind === "add-item") {
+    const expense = (state.data.expenses || [])[Number(action.dataset.index)];
+    if (!expense || expense.kind === "installment") return;
+    const month = String(action.dataset.month || expense.month || expense.start || shown(allRows()).id).slice(0, 7);
+    if (!Array.isArray(expense.items) || !expense.items.length) {
+      const seed = Number(expense.amount) || 0;
+      expense.items = [];
+      if (seed > 0.009) expense.items.push({ day: month + "-01", note: "Solde initial", amount: E.round2(seed) });
+    }
+    expense.items.push({ day: month + "-01", note: "", amount: null });
+    syncExpenseAmount(expense);
+    if (!state.openItems) state.openItems = {};
+    state.openItems[action.dataset.index] = true;
+    persist();
+    render();
+    return;
+  }
+  if (kind === "remove-item") {
+    const expense = (state.data.expenses || [])[Number(action.dataset.index)];
+    if (!expense || !Array.isArray(expense.items)) return;
+    expense.items.splice(Number(action.dataset.item), 1);
+    syncExpenseAmount(expense);
+    if (!expense.items.length) delete expense.items;
+    persist();
+    render();
     return;
   }
   if (kind === "add-expense") {
@@ -515,6 +550,11 @@ function renderKeepingFocus() {
 }
 
 function onField(event) {
+  if (event.target && event.target.id === "carry-toggle") {
+    writeCarry(!!event.target.checked);
+    render();
+    return;
+  }
   const el = event.target.closest("[data-bind]");
   if (!el) return;
   const type = el.dataset.type || "text";
@@ -539,6 +579,7 @@ function onField(event) {
     else if (parsed.value == null) holdModel = true;
     else value = parsed.value;
   }
+  else if (type === "day") value = String(el.value || "").slice(0, 10);
   else if (type === "text" && el.tagName === "SELECT") value = el.value;
   const bind = el.dataset.bind;
   if (bind === "profile.name") {
@@ -552,6 +593,7 @@ function onField(event) {
     if (bind.startsWith("draft.")) setByPath(state, bind, value);
     else {
       setByPath(state.data, bind, value);
+      if (/^expenses\.\d+\.items\./.test(bind)) syncExpenseAmount(state.data.expenses[Number(bind.split(".")[1])]);
       persist();
     }
   }
@@ -583,7 +625,7 @@ async function boot() {
   }
   state.store = E.openStore(loaded);
   state.data = activeProfile().data;
-  for (const key of ["charges", "debts", "receivables", "exceptions", "expenses", "sales"]) {
+  for (const key of ["charges", "debts", "receivables", "exceptions", "expenses", "sales", "incomes"]) {
     if (!Array.isArray(state.data[key])) state.data[key] = [];
   }
   E.normalize(state.data);

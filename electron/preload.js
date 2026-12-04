@@ -21,4 +21,9 @@ contextBridge.exposeInMainWorld("budgetAPI", {
     ipcRenderer.on("inbox:pending", handler);
     return () => ipcRenderer.removeListener("inbox:pending", handler);
   },
+  onInboxNotice(callback) {
+    const handler = (_event, items) => callback(items);
+    ipcRenderer.on("inbox:notice", handler);
+    return () => ipcRenderer.removeListener("inbox:notice", handler);
+  },
 });
