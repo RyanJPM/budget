@@ -23,6 +23,192 @@ La page Profil crée, renomme et change de profil. L’export écrit un fichier 
 
 Le dépôt ne contient aucun budget. Garde le fichier `.budget` chez toi.
 
+## Demandes depuis le téléphone
+
+L’assistant peut préparer une dépense ou une vente pendant que l’ordinateur est éteint. Il dépose **un fichier JSON par demande** dans un dossier. Budget lit ce dossier au démarrage, puis environ chaque minute (et dès qu’un fichier apparaît). La demande passe par la mémoire de l’application, puis l’enregistrement habituel : le programme ne réécrit pas le budget par-dessus une saisie en cours.
+
+Le bouton **Importer**, en bas, ouvre un fichier à la main. Le journal (ajout, modification, suppression, ignoré, échec) s’affiche en bas de la fenêtre et dans Réglages, section Demandes reçues.
+
+### Pointer le dossier vers Google Drive
+
+1. Installe Google Drive pour ordinateur et laisse-le synchroniser un dossier local.
+2. Crée dedans un dossier vide, rien que pour ces demandes, par exemple `Budget demandes`.
+3. Dans Budget : Réglages, Demandes reçues, **Choisir le dossier**, puis ce dossier local (souvent sous `Mon Drive` ou un lecteur `G:`).
+4. Dis à l’assistant d’y déposer un seul `.json` par phrase (« j’ai dépensé 12 € en courses en espèces »). Au retour, c’est déjà dans le profil actif.
+
+Le dossier par défaut, si tu n’en choisis pas, est le sous-dossier `inbox` à côté de `budget.json` (`%APPDATA%\budget\inbox`, ou le dossier que Windows a créé pour Budget). Le chemin exact est écrit dans Réglages.
+
+Un fichier traité part dans `inbox/processed`, avec une note `.txt`. Un fichier refusé part dans `inbox/failed`, avec l’erreur. Rien n’est appliqué deux fois : le même `externalId` n’ajoute pas une deuxième ligne.
+
+Phrase secrète, facultative : si tu en enregistres une, chaque fichier doit contenir le même `token`. Sans phrase, tout fichier de demande du dossier est accepté. Ne partage pas ce dossier. Aucun mot de passe Google n’est demandé : c’est le dossier déjà synchronisé sur l’ordinateur.
+
+Les autres fichiers JSON du dossier (un export, une note) sont laissés en place. Seul un fichier qui contient `"op"` ou `"requests"` est une demande.
+
+### Format d’une demande
+
+UTF-8, un objet JSON, version 1. `source` identifie l’assistant (`grok`). `externalId` est l’identifiant stable de la ligne : on le garde sur la dépense ou la vente. `profile` est le nom du profil ; vide = le profil ouvert. Les mois sont `AAAA-MM`. Les montants sont des nombres, ou un texte du genre `12,50`.
+
+`target` : `expense` (dépense) ou `sale` (vente). `op` : `add`, `update`, `delete`. Pour une dépense, `item.kind` vaut `once` (une fois), `repeat` (chaque mois, du début à la fin inclus) ou `installment` (un premier prélèvement, puis `count` suivants).
+
+Une dépense dont le nom est celui d’une charge (loyer, électricité, AXA, Free, …) ou d’une dette / d’un prêt est **ignorée**, pour ne pas la compter deux fois. Le journal le dit. Les éléments saisis à la main n’ont pas d’`externalId` : une modification ou une suppression peut les retrouver avec `match` (nom + mois, ou mois de début pour une répétition ou un prélèvement) et leur pose alors l’`externalId`.
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "profile": "",
+  "token": "",
+  "op": "add",
+  "target": "expense",
+  "externalId": "grok-2026-12-04-courses",
+  "item": { "kind": "once", "label": "Courses", "amount": 12, "month": "2026-12" }
+}
+```
+
+Plusieurs mois :
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "add",
+  "target": "expense",
+  "externalId": "grok-salle-2026",
+  "item": { "kind": "repeat", "label": "Salle", "amount": 30, "start": "2026-12", "end": "2027-03" }
+}
+```
+
+Prélèvement : 80 € en décembre, puis 40 € trois fois (`count` est le nombre de suivants, pas le total).
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "add",
+  "target": "expense",
+  "externalId": "grok-velo",
+  "item": { "kind": "installment", "label": "Vélo", "start": "2026-12", "first": 80, "next": 40, "count": 3 }
+}
+```
+
+Vente :
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "add",
+  "target": "sale",
+  "externalId": "grok-vente-velo",
+  "item": { "label": "Vélo", "amount": 120, "month": "2026-12" }
+}
+```
+
+Modifier le montant d’une ligne déjà importée :
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "update",
+  "target": "expense",
+  "externalId": "grok-2026-12-04-courses",
+  "item": { "amount": 15 }
+}
+```
+
+Modifier une dépense saisie à la main (sans `externalId` dans le budget) :
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "update",
+  "target": "expense",
+  "externalId": "grok-2026-12-04-courses",
+  "match": { "label": "Courses", "month": "2026-12" },
+  "item": { "amount": 15 }
+}
+```
+
+Supprimer :
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "delete",
+  "target": "expense",
+  "externalId": "grok-2026-12-04-courses"
+}
+```
+
+Supprimer une ligne saisie à la main :
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "delete",
+  "target": "expense",
+  "match": { "label": "Courses", "month": "2026-12" }
+}
+```
+
+Plusieurs demandes dans un seul fichier (moins sûr si Drive synchronise à moitié ; un fichier par demande est préférable) :
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "requests": [
+    { "op": "add", "target": "expense", "externalId": "grok-pain", "item": { "kind": "once", "label": "Pain", "amount": 4, "month": "2026-12" } }
+  ]
+}
+```
+
+Schéma d’un ajout (une suppression n’a pas besoin d’`item`, une ligne saisie à la main se retrouve avec `match`) :
+
+```json
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": ["op", "target", "externalId", "item"],
+  "properties": {
+    "version": { "const": 1 },
+    "source": { "type": "string" },
+    "profile": { "type": "string" },
+    "token": { "type": "string" },
+    "op": { "enum": ["add", "update", "delete"] },
+    "target": { "enum": ["expense", "sale"] },
+    "externalId": { "type": "string" },
+    "match": {
+      "type": "object",
+      "properties": {
+        "label": { "type": "string" },
+        "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" }
+      }
+    },
+    "item": {
+      "type": "object",
+      "properties": {
+        "kind": { "enum": ["once", "repeat", "installment"] },
+        "label": { "type": "string" },
+        "amount": { "type": "number" },
+        "month": { "type": "string" },
+        "start": { "type": "string" },
+        "end": { "type": "string" },
+        "first": { "type": "number" },
+        "next": { "type": "number" },
+        "count": { "type": "integer" }
+      }
+    }
+  }
+}
+```
+
+Un second `add` avec le même `externalId` et les mêmes chiffres ne crée pas de doublon. Pour changer le montant, envoie `update`. Un `add` différent pour le même `externalId` est refusé.
+
 ## Saisie
 
 Le salaire habituel est touché le mois suivant. Une facture se met dans les charges : n’importe quel nom, pas seulement celles déjà prévues. Premier mois vide : elle est là depuis le début. Un premier mois la fait commencer ce mois-là, et les mois d’avant ne la comptent pas. Une course, un achat ou un prélèvement se met dans les dépenses : une fois, plusieurs mois, ou un premier montant puis des suivants. Les montants acceptent la virgule.

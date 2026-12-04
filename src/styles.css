@@ -536,3 +536,25 @@ h1.page { margin: 0; font-size: 28px; letter-spacing: -0.03em; }
   .month-switch { flex-wrap: wrap; }
   .month-switch h1, h1.page { font-size: 24px; }
 }
+
+.inbox-notice {
+  position: fixed;
+  z-index: 25;
+  left: 50%;
+  bottom: 84px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100% - 24px));
+  background: var(--white);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.16);
+  padding: 12px 14px;
+}
+.inbox-notice[hidden] { display: none; }
+.inbox-notice.bad { border-color: var(--rose); }
+.inbox-notice p { margin: 0 0 6px; font-size: 14px; }
+.inbox-notice-bar { display: flex; justify-content: space-between; gap: 12px; align-items: center; margin-bottom: 6px; }
+.inbox-log { list-style: none; padding: 0; margin: 12px 0 0; }
+.inbox-log li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.inbox-path { font-variant-numeric: tabular-nums; word-break: break-all; }

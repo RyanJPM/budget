@@ -2,6 +2,9 @@ const { app, BrowserWindow, dialog, ipcMain, shell } = require("electron");
 const fs = require("fs");
 const path = require("path");
 const { encrypt, decrypt } = require("./vault");
+const { safeInboxDir, directlyInside } = require("./inbox-files");
+const { createInboxController } = require("./inbox-controller");
+const { parseDocument, tokenAccepted, looksLikeRequest } = require("../src/inbox.js");
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
@@ -56,6 +59,13 @@ if (gotLock) {
   app.whenReady().then(() => {
     createWindow();
     ensureDesktopShortcut();
+    startInbox();
+  });
+
+  app.on("will-quit", () => {
+    clearInterval(inboxTimer);
+    clearTimeout(inboxSoon);
+    if (inboxWatcher) inboxWatcher.close();
   });
 
   app.on("second-instance", () => {
@@ -117,4 +127,221 @@ ipcMain.handle("budget:pick", async () => {
 
 ipcMain.handle("budget:decrypt", (_event, { packed, password }) => {
   return decrypt(password, JSON.parse(packed));
+});
+
+const inbox = createInboxController();
+let inboxTimer = null;
+let inboxSoon = null;
+let inboxWatcher = null;
+let inboxWatchDir = "";
+
+function settingsFile() {
+  return path.join(app.getPath("userData"), "settings.json");
+}
+
+function inboxLogFile() {
+  return path.join(app.getPath("userData"), "inbox-log.json");
+}
+
+function defaultInboxDir() {
+  return path.join(app.getPath("userData"), "inbox");
+}
+
+function readSettings() {
+  try {
+    const data = JSON.parse(fs.readFileSync(settingsFile(), "utf8"));
+    if (!data || typeof data !== "object") return { inboxDir: "", token: "" };
+    return {
+      inboxDir: typeof data.inboxDir === "string" ? data.inboxDir : "",
+      token: typeof data.token === "string" ? data.token : "",
+    };
+  } catch (err) {
+    return { inboxDir: "", token: "" };
+  }
+}
+
+function writeSettings(data) {
+  fs.mkdirSync(path.dirname(settingsFile()), { recursive: true });
+  const tmp = settingsFile() + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify({ inboxDir: data.inboxDir || "", token: data.token || "" }, null, 2));
+  fs.renameSync(tmp, settingsFile());
+}
+
+function currentInboxDir() {
+  return readSettings().inboxDir || defaultInboxDir();
+}
+
+function readInboxLog() {
+  try {
+    const data = JSON.parse(fs.readFileSync(inboxLogFile(), "utf8"));
+    return Array.isArray(data) ? data.slice(0, 40) : [];
+  } catch (err) {
+    return [];
+  }
+}
+
+function rememberInbox(entry) {
+  const log = readInboxLog();
+  log.unshift({
+    at: new Date().toISOString(),
+    file: entry.file || entry.name || "",
+    ok: !!entry.ok,
+    summary: entry.summary || "",
+    lines: Array.isArray(entry.lines) ? entry.lines.slice(0, 30) : [],
+    error: entry.error || "",
+  });
+  fs.mkdirSync(path.dirname(inboxLogFile()), { recursive: true });
+  fs.writeFileSync(inboxLogFile(), JSON.stringify(log.slice(0, 40), null, 2));
+}
+
+function inboxStatus(error) {
+  const settings = readSettings();
+  return {
+    dir: settings.inboxDir || defaultInboxDir(),
+    isDefault: !settings.inboxDir,
+    tokenSet: !!settings.token,
+    log: readInboxLog(),
+    error: error || "",
+  };
+}
+
+function sendInbox(files) {
+  if (!win || win.isDestroyed() || !files || !files.length) return;
+  win.webContents.send("inbox:pending", files);
+}
+
+function watchInbox(dir) {
+  if (inboxWatcher) {
+    try { inboxWatcher.close(); } catch (err) { /* déjà fermé */ }
+    inboxWatcher = null;
+  }
+  inboxWatchDir = dir;
+  try {
+    inboxWatcher = fs.watch(dir, { persistent: true }, () => scheduleInbox(800));
+    inboxWatcher.on("error", () => { inboxWatcher = null; });
+  } catch (err) {
+    inboxWatcher = null;
+  }
+}
+
+function scanInbox() {
+  const dir = currentInboxDir();
+  let result;
+  try {
+    result = inbox.scan(dir, { token: readSettings().token, minAgeMs: 1500, failAgeMs: 20000 });
+  } catch (err) {
+    console.error(err);
+    return inboxStatus("Dossier inaccessible.");
+  }
+  for (const row of result.settled) rememberInbox(row);
+  sendInbox(result.pending);
+  if (inboxWatchDir !== dir) watchInbox(dir);
+  if (result.waiting) scheduleInbox(2000);
+  return inboxStatus("");
+}
+
+function scheduleInbox(delay) {
+  clearTimeout(inboxSoon);
+  inboxSoon = setTimeout(() => { scanInbox(); }, delay);
+}
+
+function startInbox() {
+  scanInbox();
+  inboxTimer = setInterval(() => { scanInbox(); }, 90000);
+}
+
+ipcMain.handle("inbox:status", () => inboxStatus(""));
+
+ipcMain.handle("inbox:ready", () => {
+  sendInbox(inbox.markReady());
+  scheduleInbox(500);
+  return inboxStatus("");
+});
+
+ipcMain.handle("inbox:settle", (_event, outcome) => {
+  const body = outcome || {};
+  inbox.settle(currentInboxDir(), body.name, body);
+  rememberInbox(body);
+  return inboxStatus("");
+});
+
+ipcMain.handle("inbox:release", (_event, name) => {
+  inbox.release(name);
+  scheduleInbox(2000);
+  return true;
+});
+
+ipcMain.handle("inbox:note", (_event, outcome) => {
+  rememberInbox(outcome || {});
+  return inboxStatus("");
+});
+
+ipcMain.handle("inbox:chooseDir", async () => {
+  const parent = BrowserWindow.getFocusedWindow() || win;
+  const picked = await dialog.showOpenDialog(parent, {
+    title: "Dossier des demandes",
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (picked.canceled || !picked.filePaths[0]) return Object.assign({ canceled: true }, inboxStatus(""));
+  const safe = safeInboxDir(picked.filePaths[0], app.getPath("userData"));
+  if (!safe.ok) return Object.assign({ canceled: false, ok: false }, inboxStatus(safe.error));
+  const settings = readSettings();
+  settings.inboxDir = safe.dir;
+  writeSettings(settings);
+  inbox.reset();
+  return Object.assign({ canceled: false, ok: true }, scanInbox());
+});
+
+ipcMain.handle("inbox:resetDir", () => {
+  const settings = readSettings();
+  settings.inboxDir = "";
+  writeSettings(settings);
+  inbox.reset();
+  return scanInbox();
+});
+
+ipcMain.handle("inbox:setToken", (_event, token) => {
+  const settings = readSettings();
+  settings.token = typeof token === "string" ? token.slice(0, 200) : "";
+  writeSettings(settings);
+  inbox.reset();
+  scheduleInbox(300);
+  return inboxStatus("");
+});
+
+ipcMain.handle("inbox:pickFile", async () => {
+  const parent = BrowserWindow.getFocusedWindow() || win;
+  const picked = await dialog.showOpenDialog(parent, {
+    title: "Importer une demande",
+    filters: [{ name: "Demande Budget", extensions: ["json"] }],
+    properties: ["openFile"],
+  });
+  if (picked.canceled || !picked.filePaths[0]) return { canceled: true };
+  const file = picked.filePaths[0];
+  const dir = currentInboxDir();
+  const inInbox = directlyInside(dir, file);
+  const name = path.basename(file);
+  let text;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (err) {
+    return { canceled: false, ok: false, error: "fichier illisible", inInbox, name };
+  }
+  if (!looksLikeRequest(text)) return { canceled: false, ok: false, error: "pas une demande", inInbox, name };
+  const parsed = parseDocument(text);
+  if (!parsed.ok) {
+    if (inInbox) {
+      inbox.settle(dir, name, { ok: false, error: parsed.error, lines: [], summary: "" });
+      rememberInbox({ name, ok: false, error: parsed.error, lines: [], summary: "" });
+    }
+    return { canceled: false, ok: false, error: parsed.error || "fichier refusé", inInbox, name, settled: !!inInbox };
+  }
+  if (!tokenAccepted(readSettings().token, parsed.document.token)) {
+    if (inInbox) {
+      inbox.settle(dir, name, { ok: false, error: "jeton refusé", lines: [], summary: "" });
+      rememberInbox({ name, ok: false, error: "jeton refusé", lines: [], summary: "" });
+    }
+    return { canceled: false, ok: false, error: "jeton refusé", inInbox, name, settled: !!inInbox };
+  }
+  return { canceled: false, ok: true, name, text, inInbox };
 });
