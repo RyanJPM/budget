@@ -161,6 +161,7 @@
     }
     delete data.mac;
     delete data.pc;
+    if (!Array.isArray(data.groupRules)) data.groupRules = defaultGroupRules();
   }
 
   function blankBudget(date) {
@@ -176,6 +177,7 @@
       exceptions: [],
       expenses: [],
       incomes: [],
+      groupRules: defaultGroupRules(),
       chargesReady: true,
     };
   }
@@ -512,6 +514,75 @@
     return rows.find((row) => row.status === "current") || rows[0];
   }
 
+  const DEFAULT_GROUP_RULES = [
+    {
+      label: "Courses",
+      keywords: [
+        "Carrefour", "Carrefour City", "Aldi", "Lidl", "Leclerc", "Auchan", "Intermarché",
+        "Casino", "Franprix", "Monoprix", "Super U", "Picard", "Action", "épicerie", "tabac",
+        "Monster", "boisson", "Uber Eats", "Deliveroo", "Just Eat", "restaurant", "fast-food",
+        "fast food", "McDo", "McDonald", "Burger King", "KFC", "Quick", "O'Tacos", "otacos",
+        "kebab", "pizza", "sushi",
+      ],
+    },
+    {
+      label: "Laverie",
+      keywords: [
+        "laverie", "laundry", "lavomatic", "washing machine", "machine à laver", "séchoir", "pressing",
+      ],
+    },
+  ];
+
+  function defaultGroupRules() {
+    return DEFAULT_GROUP_RULES.map((rule) => ({ label: rule.label, keywords: rule.keywords.slice() }));
+  }
+
+  function matchFold(value) {
+    return String(value || "")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/['’ʼ]/g, " ")
+      .toLowerCase()
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function escapeRegExp(value) {
+    return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  function hasWholeWord(text, keyword) {
+    const hay = matchFold(text);
+    const needle = matchFold(keyword);
+    if (!needle || !hay) return false;
+    return new RegExp("(?<![\\p{L}\\p{N}])" + escapeRegExp(needle) + "(?![\\p{L}\\p{N}])", "u").test(hay);
+  }
+
+  function matchGroup(rules, texts) {
+    const sources = (Array.isArray(texts) ? texts : [texts]).filter((text) => String(text || "").trim());
+    if (!sources.length) return null;
+    let best = null;
+    let bestLen = -1;
+    const list = Array.isArray(rules) ? rules : [];
+    for (let r = 0; r < list.length; r++) {
+      const rule = list[r];
+      const label = String((rule && rule.label) || "").replace(/\s+/g, " ").trim();
+      if (!label) continue;
+      const keywords = Array.isArray(rule.keywords) ? rule.keywords : [];
+      for (let k = 0; k < keywords.length; k++) {
+        const raw = keywords[k];
+        const needle = matchFold(raw);
+        if (!needle) continue;
+        if (!sources.some((text) => hasWholeWord(text, raw))) continue;
+        if (needle.length > bestLen) {
+          bestLen = needle.length;
+          best = { label, keyword: String(raw).replace(/\s+/g, " ").trim() };
+        }
+      }
+    }
+    return best;
+  }
+
   return {
     forecast,
     normalize,
@@ -527,5 +598,7 @@
     parseMonth,
     installmentAt,
     shiftMonth,
+    defaultGroupRules,
+    matchGroup,
   };
 });
