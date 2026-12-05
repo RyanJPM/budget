@@ -186,16 +186,18 @@ html[data-theme="atelier"] {
 }
 
 * { box-sizing: border-box; }
-html, body { margin: 0; height: 100%; background: var(--bg); }
+html, body { margin: 0; height: 100%; background: var(--bg); overflow: hidden; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 table { border-collapse: collapse; width: 100%; }
 
 .app {
   display: grid;
-  grid-template-columns: 232px 1fr;
-  grid-template-rows: 1fr auto;
-  height: 100vh;
+  grid-template-columns: 232px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  height: 100%;
+  max-height: 100%;
+  overflow: hidden;
 }
 aside { grid-row: 1; grid-column: 1; }
 main { grid-row: 1; grid-column: 2; }
@@ -248,7 +250,8 @@ nav button.active { background: var(--nav-active); color: #fff; }
 .side-foot strong.low { color: var(--low); }
 .side-foot em { display: block; margin-top: 6px; color: var(--sidebar-muted); font-style: normal; font-size: 11px; }
 
-main { overflow: auto; padding: 28px 32px 48px; min-width: 0; }
+main { overflow: auto; padding: 32px 40px 48px; min-width: 0; min-height: 0; }
+main > * { width: 100%; max-width: 1040px; margin-left: auto; margin-right: auto; }
 
 .hero { display: flex; justify-content: space-between; gap: 24px; align-items: flex-end; }
 .kicker {
@@ -258,8 +261,17 @@ main { overflow: auto; padding: 28px 32px 48px; min-width: 0; }
   font-weight: 700;
   letter-spacing: 0.08em;
 }
-.month-switch { display: flex; align-items: center; gap: 8px; }
-.month-switch h1 { margin: 0; font-size: 28px; letter-spacing: -0.03em; }
+.month-switch { display: flex; align-items: center; gap: 8px; flex-wrap: nowrap; }
+.month-switch h1, .month-title {
+  margin: 0;
+  width: 18rem;
+  min-width: 18rem;
+  max-width: 18rem;
+  flex: none;
+  text-align: center;
+  font-size: 28px;
+  letter-spacing: -0.03em;
+}
 .icon-btn, .text-btn, .primary {
   border: 1px solid var(--line);
   background: var(--white);
@@ -767,4 +779,67 @@ input[data-type="month"] { min-width: 9.5rem; }
 @media (max-width: 980px) {
   .item-row { grid-template-columns: 1fr; }
   .spend-actions { flex-basis: 100%; justify-content: flex-start; }
+}
+.grid { grid-template-columns: minmax(0, 1.25fr) minmax(0, 0.85fr); }
+.hero, .hero > div, .card, .fold, .table-wrap, .ex-group { min-width: 0; }
+.profile-dock, .dock-tools { flex-wrap: wrap; max-width: 100%; }
+.table-wrap { width: 100%; max-width: 100%; overflow-x: auto; }
+table { width: max-content; min-width: 100%; }
+@media (max-width: 860px) {
+  .app { grid-template-rows: auto minmax(0, 1fr) auto; }
+  main, aside { min-height: 0; min-width: 0; }
+}
+.fold-bar .info::after {
+  left: auto;
+  right: 0;
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+.ex-group { margin-top: 18px; }
+.ex-group h2 {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.ex-group h2 span, .ex-group .fold-sum { color: var(--muted); font-variant-numeric: tabular-nums; }
+.ex-item { border-bottom: 1px solid var(--line); }
+.ex-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(7rem, auto);
+  gap: 10px;
+  align-items: center;
+  width: 100%;
+  padding: 8px 2px;
+  border: 0;
+  background: transparent;
+  text-align: left;
+  color: inherit;
+}
+.ex-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 650; }
+.ex-amt { font-variant-numeric: tabular-nums; min-width: 5.5rem; text-align: right; }
+.ex-badge {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  background: var(--soft);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+.ex-when { color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; }
+.ex-item.editing { background: var(--soft); border-radius: 12px; padding: 4px 8px 8px; }
+.ex-edit { padding: 4px 0 8px; }
+.spend-search { display: block; margin: 14px 0 4px; color: var(--muted); font-size: 12px; }
+.spend-search input { width: 100%; margin-top: 4px; }
+@media (max-width: 1200px) {
+  .grid { grid-template-columns: 1fr; }
+  .hero { flex-wrap: wrap; }
+  .encore { text-align: left; }
+}
+@media (max-width: 800px) {
+  .ex-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .ex-badge, .ex-when { grid-column: 1 / -1; text-align: left; }
 }

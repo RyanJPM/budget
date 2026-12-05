@@ -187,6 +187,34 @@
     }
   }
 
+  function classifyExpense(expense, monthId) {
+    const id = String(monthId || "").slice(0, 7);
+    if (!expense) return "past";
+    if (expense.kind === "repeat" || expense.kind === "installment") {
+      const end = String(expense.end || "").slice(0, 7);
+      const start = String(expense.start || "").slice(0, 7);
+      if (end && id && end < id) return "past";
+      if (start && id && start > id) return "later";
+      return "repeat";
+    }
+    const month = String(expense.month || "").slice(0, 7);
+    if (!month || month === id) return "now";
+    if (id && month > id) return "later";
+    return "past";
+  }
+
+  function expenseShownAmount(expense) {
+    if (!expense) return 0;
+    if (expense.kind === "installment") {
+      const next = Number(expense.next);
+      const first = Number(expense.first);
+      if (Number.isFinite(next) && next) return next;
+      return Number.isFinite(first) ? first : 0;
+    }
+    const amount = Number(expense.amount);
+    return Number.isFinite(amount) ? amount : 0;
+  }
+
   function incomeActive(item, ym) {
     const start = parseMonth(item && (item.start || item.month));
     if (!start || cmpMonth(ym, start) < 0) return false;
@@ -631,5 +659,7 @@
     defaultGroupRules,
     matchGroup,
     incomeActive,
+    classifyExpense,
+    expenseShownAmount,
   };
 });

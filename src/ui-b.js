@@ -128,9 +128,7 @@ function summaryFor(id) {
 function dressNowCards(view) {
   const titles = state.page === "now"
     ? { Charges: "now-charges", Dépenses: "now-spend", Dettes: "now-debts" }
-    : state.page === "spend"
-      ? { Toutes: "spend-all" }
-      : null;
+    : null;
   if (!titles) return;
   const open = readFolds();
   view.querySelectorAll("article.card, section.section").forEach((card) => {
@@ -630,6 +628,12 @@ function onClick(event) {
     applyImport(kind === "import-replace");
     return;
   }
+  if (kind === "edit-expense") {
+    const index = Number(action.dataset.index);
+    state.spendEdit = state.spendEdit === index ? null : index;
+    render();
+    return;
+  }
   if (kind === "toggle-items") {
     const index = String(action.dataset.index);
     if (!state.openItems) state.openItems = {};
@@ -670,7 +674,9 @@ function onClick(event) {
     const amount = Number(state.draft.amount) || 0;
     if (!label || !amount) return;
     if (!Array.isArray(state.data.expenses)) state.data.expenses = [];
-    if (!state.draft.end) {
+    const end = state.draft.end;
+    const repeat = !!(end && end > row.id);
+    if (!repeat) {
       const rules = Array.isArray(state.data.groupRules) ? state.data.groupRules : E.defaultGroupRules();
       const hit = E.matchGroup(rules, [label]);
       if (hit) {
@@ -681,10 +687,10 @@ function onClick(event) {
         return;
       }
     }
-    if (state.draft.end) {
-      state.data.expenses.push({ kind: "repeat", label, amount, start: row.id, end: state.draft.end });
+    if (repeat) {
+      state.data.expenses.push({ kind: "repeat", label, amount, start: row.id, end });
     } else {
-      state.data.expenses.push({ kind: "once", label, amount, month: row.id });
+      state.data.expenses.push({ kind: "once", label, amount, month: end && end < row.id ? end : row.id });
     }
     state.draft = { label: "", amount: null, end: "" };
     persist();
@@ -1005,6 +1011,11 @@ function onField(event) {
   else if (type === "day") value = String(el.value || "").slice(0, 10);
   else if (type === "text" && el.tagName === "SELECT") value = el.value;
   const bind = el.dataset.bind;
+  if (bind === "spendQuery") {
+    state.spendQuery = value == null ? "" : String(value);
+    renderKeepingFocus();
+    return;
+  }
   if (bind === "profile.name") {
     activeProfile().name = value == null ? "" : String(value);
     persist();
@@ -1069,7 +1080,7 @@ async function boot() {
     render();
   });
   document.body.addEventListener("mousedown", (event) => {
-    if (event.target.closest("button")) event.preventDefault();
+    if (event.target.closest("button") && !event.target.closest(".info")) event.preventDefault();
   });
   document.body.addEventListener("click", onClick);
   document.body.addEventListener("input", onField);
