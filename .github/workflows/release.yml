@@ -92,3 +92,14 @@ jobs:
 
             Au premier lancement, budget.json est copié une fois vers budget.backup-1.6.json, à côté.
             Pour revenir à la 1.6.0 : quitter Budget, remplacer budget.json par cette copie, puis réinstaller le programme de la release v1.6.0.
+
+            Plus de barre de défilement horizontale.
+            Les blocs sont un peu plus compacts, avec plus de marge.
+
+            Sur Dépenses, on ne peut plus scroller dans une zone vide sous la barre du bas.
+            Cette barre reste collée en bas.
+
+            Les flèches à côté du mois ne bougent plus, même quand le nom du mois change.
+
+            La liste des dépenses est en lignes compactes, groupées : Ce mois, À venir, Récurrentes, et Passées repliées.
+            Un filtre par nom est en haut. Un clic ouvre l'édition.
