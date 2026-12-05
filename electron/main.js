@@ -5,6 +5,7 @@ const { encrypt, decrypt } = require("./vault");
 const { safeInboxDir, directlyInside } = require("./inbox-files");
 const { createInboxController } = require("./inbox-controller");
 const { parseDocument, tokenAccepted, looksLikeRequest } = require("../src/inbox.js");
+const { backupBudgetOnce } = require("./backup");
 
 const gotLock = app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
@@ -80,6 +81,7 @@ if (gotLock) {
 
 ipcMain.handle("budget:load", () => {
   try {
+    backupBudgetOnce(budgetFile());
     return JSON.parse(fs.readFileSync(budgetFile(), "utf8"));
   } catch (err) {
     return null;

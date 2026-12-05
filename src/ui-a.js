@@ -64,6 +64,16 @@ function carryOn() {
   }
 }
 
+function carrySwitch() {
+  const on = carryOn();
+  const tip = on ? "Le reste des mois d’avant est reporté." : "Chaque mois part de zéro.";
+  return `<button type="button" class="carry-switch${on ? " on" : ""}" data-action="toggle-carry" aria-pressed="${on ? "true" : "false"}" title="${esc(tip)}">
+    <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 4.5H6.2a2.7 2.7 0 1 0 0 5.4H12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/><path d="M3.2 6.2 1.6 4.5l1.6-1.7" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <i></i>
+    <span>${on ? "Report" : "À zéro"}</span>
+  </button>`;
+}
+
 function writeCarry(on) {
   try {
     localStorage.setItem("budget-carry", on ? "on" : "off");
@@ -203,7 +213,7 @@ function addForm() {
       ${month("draft.end", draft.end)}
       <button type="button" class="primary" data-action="add-expense">Ajouter</button>
     </div>
-    <p class="help">Dernier mois vide = une seule fois. Rempli = le même montant chaque mois, comme le bureau. Un nom reconnu dans Petites dépenses est rangé dans cette dépense du mois. Annuler le retire, Garder séparée le laisse à part.</p>
+    <p class="help">Dernier mois vide = une fois. Rempli = chaque mois jusqu’à cette date. Un nom reconnu part dans Petites dépenses : Annuler le retire, Garder séparée le laisse à part.</p>
     ${groupNoticeHtml()}`;
 }
 
@@ -334,7 +344,7 @@ function renderNow(rows) {
         <h2>Mouvements</h2>
         ${lines.map((line) => {
           const amount = signed(line.amount);
-          const carryBox = line.label === "Déjà en poche" ? `<label class="carry-toggle"><input type="checkbox" id="carry-toggle" ${carryOn() ? "checked" : ""} title="Coché : le reste des mois d’avant est reporté. Décoché : chaque mois part de zéro."> Reporter</label>` : "";
+          const carryBox = line.label === "Déjà en poche" ? carrySwitch() : "";
           return `<div class="line">
             <span>${esc(line.label)}${carryBox}</span>
             <strong class="num ${amount.cls}">${esc(amount.text)}</strong>
@@ -566,10 +576,11 @@ function renderSettings() {
     </section>
     <section class="section">
       <h2>Autres rentrées</h2>
-      <p class="help">Argent reçu en plus du salaire, le mois choisi : Action Logement, prime d’activité. Plusieurs lignes possibles. Ce n’est pas une vente, et ce n’est pas l’extra (l’extra retire de l’argent).</p>
+      <p class="help">En plus du salaire. Début obligatoire. Fin vide = chaque mois, sans limite. Même début et même fin = une seule fois. Décembre 2026 → décembre 2027 compte chaque mois de la période, puis s’arrête.</p>
       ${(data.incomes || []).map((item, i) => `<article class="ex-card"><div class="fields">
         <label class="field">Libellé ${text("incomes." + i + ".label", item.label, "Action Logement, prime…")}</label>
-        <label class="field">Mois ${month("incomes." + i + ".month", item.month)}</label>
+        <label class="field">Début ${month("incomes." + i + ".start", item.start || item.month)}</label>
+        <label class="field" title="Vide : la rentrée continue chaque mois.">Fin ${month("incomes." + i + ".end", item.end)}</label>
         <label class="field">Montant reçu ${num("incomes." + i + ".amount", item.amount)}</label>
       </div><div class="actions"><button type="button" class="text-btn danger" data-action="remove" data-list="incomes" data-index="${i}">Retirer</button></div></article>`).join("")}
       <div class="actions"><button type="button" class="text-btn" data-action="add" data-list="incomes">Ajouter une rentrée</button></div>
