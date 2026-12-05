@@ -151,7 +151,6 @@ function dressNowCards(view) {
     btn.dataset.fold = id;
     const shown = !!open[id];
     btn.setAttribute("aria-expanded", shown ? "true" : "false");
-    if (help) btn.title = help.textContent.replace(/\s+/g, " ").trim();
     btn.appendChild(h2);
     if (total && total.textContent.trim()) {
       const sum = document.createElement("span");
@@ -159,7 +158,14 @@ function dressNowCards(view) {
       sum.textContent = total.textContent.trim();
       btn.appendChild(sum);
     }
-    card.insertBefore(btn, card.firstChild);
+    const bar = document.createElement("div");
+    bar.className = "fold-bar";
+    bar.appendChild(btn);
+    if (help) {
+      const info = makeInfo(help.textContent);
+      if (info) bar.appendChild(info);
+    }
+    card.insertBefore(bar, card.firstChild);
     card.appendChild(body);
     card.classList.toggle("open", shown);
     card.classList.add("foldable");
@@ -171,6 +177,7 @@ function dressFolds() {
   const view = document.getElementById("view");
   if (!view || !state || !state.data) return;
   dressNowCards(view);
+  dressHints(view);
   if (state.page !== "settings") return;
   const sections = [...view.querySelectorAll("section.section")];
   if (!sections.length) return;
@@ -210,22 +217,64 @@ function dressFolds() {
     btn.dataset.action = "toggle-fold";
     btn.dataset.fold = id;
     btn.setAttribute("aria-expanded", open[id] ? "true" : "false");
-    if (bucket.help) btn.title = bucket.help;
     const title = document.createElement("strong");
     title.textContent = bucket.title;
     const sum = document.createElement("span");
     sum.className = "fold-sum";
     sum.textContent = summaryFor(id);
     btn.append(title, sum);
+    const bar = document.createElement("div");
+    bar.className = "fold-bar";
+    bar.appendChild(btn);
+    if (bucket.help) {
+      const info = makeInfo(bucket.help);
+      if (info) bar.appendChild(info);
+    }
     const body = document.createElement("div");
     body.className = "fold-body";
     bucket.sections.forEach((section) => body.appendChild(section));
-    fold.append(btn, body);
+    fold.append(bar, body);
     frag.appendChild(fold);
   });
   view.replaceChildren();
   if (live) view.appendChild(live);
   view.appendChild(frag);
+  dressHints(view);
+}
+
+function makeInfo(text) {
+  const tip = String(text || "").replace(/\s+/g, " ").trim();
+  if (!tip) return null;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "info";
+  btn.dataset.action = "info";
+  btn.dataset.tip = tip;
+  btn.setAttribute("aria-label", tip);
+  btn.textContent = "i";
+  return btn;
+}
+
+function dressHints(root) {
+  if (!root) return;
+  root.querySelectorAll("p.help, .hero .sub, .side-foot em, .note").forEach((el) => {
+    if (el.dataset.hinted) return;
+    if (el.classList.contains("inbox-path") || el.classList.contains("inbox-error") || el.classList.contains("inbox-default")) return;
+    const text = el.textContent.replace(/\s+/g, " ").trim();
+    if (!text) return;
+    el.dataset.hinted = "1";
+    el.classList.add("hint-src");
+    const btn = makeInfo(text);
+    if (btn) el.after(btn);
+  });
+  const foot = document.querySelector(".side-foot em");
+  if (foot && !foot.dataset.hinted) {
+    const text = foot.textContent.replace(/\s+/g, " ").trim();
+    foot.dataset.hinted = "1";
+    foot.classList.add("hint-src");
+    const btn = makeInfo(text);
+    if (btn) foot.after(btn);
+  }
 }
 
 function render() {
@@ -439,6 +488,12 @@ function onClick(event) {
   const action = event.target.closest("[data-action]");
   if (!action) return;
   const kind = action.dataset.action;
+  if (kind === "info") {
+    const was = action.classList.contains("open");
+    document.querySelectorAll(".info.open").forEach((el) => el.classList.remove("open"));
+    if (!was) action.classList.add("open");
+    return;
+  }
   if (kind === "toggle-fold") {
     const id = action.dataset.fold;
     const open = readFolds();

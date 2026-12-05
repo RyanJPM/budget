@@ -64,6 +64,12 @@ function carryOn() {
   }
 }
 
+function infoTip(text) {
+  const tip = String(text || "").replace(/\s+/g, " ").trim();
+  if (!tip) return "";
+  return `<button type="button" class="info" data-action="info" data-tip="${esc(tip)}" aria-label="${esc(tip)}">i</button>`;
+}
+
 function carrySwitch() {
   const on = carryOn();
   const tip = on ? "Le reste des mois d’avant est reporté." : "Chaque mois part de zéro.";
@@ -172,8 +178,8 @@ function refreshSide(rows) {
 
 function ledger(row) {
   const lines = [
-    ["Déjà en poche", row.report, carryOn() ? (row.report ? "Reste du mois d'avant." : "Rien à reporter.") : "Ce mois part de zéro."],
-    [row.payLabel, row.salary, "Touchée ce mois, gagnée le mois d'avant."],
+    ["Déjà en poche", row.report, carryOn() ? (row.report ? "Reste du mois d’avant." : "Rien à reporter.") : "Ce mois part de zéro."],
+    [row.payLabel, row.salary, "Touchée ce mois, gagnée le mois d’avant."],
   ];
   for (const item of row.incomeDetail || []) {
     lines.push(["Reçu : " + item.label, item.amount, "En plus de la paye, pas un salaire."]);
@@ -251,7 +257,8 @@ function expenseCard(row) {
       const listed = expense && expense.kind !== "installment" && Array.isArray(expense.items) && expense.items.length;
       return `<div class="spend-block">
       <div class="spend">
-      <button type="button" class="text-btn spend-name" data-action="toggle-items" data-index="${item.index}">${esc(item.label)} <em>${esc(item.note)}</em></button>
+      <button type="button" class="text-btn spend-name" data-action="toggle-items" data-index="${item.index}">${esc(item.label)}</button>
+      ${infoTip(item.note)}
       ${listed ? `<strong class="num">${esc(E.eur(item.amount))}</strong>` : num(expenseAmountBind(item, row.id), item.amount)}
       <span class="spend-actions">
         <button type="button" class="text-btn" data-action="toggle-items" data-index="${item.index}">${itemsOpen(item.index) ? "Fermer" : "Détail"}</button>
@@ -274,7 +281,7 @@ function renderSpend(rows) {
   return `
     <div class="page-head">
       <h1 class="page">Dépenses</h1>
-      <p class="sub">${esc(row.label)} : ${esc(E.eur(row.expenses || 0))}. Une fois, ou plusieurs fois jusqu’au dernier mois. Courses et repas dehors peuvent encore augmenter.</p>
+      <p class="sub">${esc(row.label)} : ${esc(E.eur(row.expenses || 0))}.</p>
     </div>
     <article class="card">${addForm()}</article>
     <section class="section">
@@ -346,10 +353,9 @@ function renderNow(rows) {
           const amount = signed(line.amount);
           const carryBox = line.label === "Déjà en poche" ? carrySwitch() : "";
           return `<div class="line">
-            <span>${esc(line.label)}${carryBox}</span>
+            <span>${esc(line.label)}${infoTip(line.note)}${carryBox}</span>
             <strong class="num ${amount.cls}">${esc(amount.text)}</strong>
             <strong class="num">${esc(E.eur(line.run))}</strong>
-            ${line.note ? `<span class="note">${esc(line.note)}</span>` : ""}
           </div>`;
         }).join("")}
         <div class="line total"><span>Reste</span><span></span><strong class="num">${esc(E.eur(row.reste))}</strong></div>
@@ -358,9 +364,8 @@ function renderNow(rows) {
         <article class="card">
           <h2>Charges</h2>
           ${row.chargesDetail.map((item) => `<div class="charge">
-            <span>${esc(item.name)}</span>
+            <span>${esc(item.name)}${infoTip(item.shared ? "Moitié partagée." : item.note)}</span>
             <strong class="num">${esc(E.eur(item.amount))}</strong>
-            <span class="note" style="grid-column:auto;margin:0">${item.shared ? "moitié partagée" : esc(item.note)}</span>
           </div>`).join("")}
           <div class="line total"><span>Total</span><span></span><strong class="num">${esc(E.eur(row.charges))}</strong></div>
         </article>
@@ -424,8 +429,7 @@ const HEAD = `<tr><th>Mois</th><th>Paye</th><th>Montant</th><th>Ventes</th><th>R
 function renderForecast(rows) {
   return `
     <div class="page-head">
-      <h1 class="page">Prévision</h1>
-      <p class="sub">La paye d’un mois est touchée le mois suivant. Le reste est reporté. Clique un mois pour le détail.</p>
+      <h1 class="page">Prévision ${infoTip("La paye d’un mois est touchée le mois suivant. Le reste est reporté. Clique un mois pour le détail.")}</h1>
     </div>
     <article class="card chart-card">${chart(rows)}</article>
     <div class="table-wrap"><table><thead>${HEAD}</thead><tbody>${moneyRows(rows)}</tbody></table></div>`;
