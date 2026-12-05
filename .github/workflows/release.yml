@@ -21,6 +21,7 @@ jobs:
       - run: if [ -f src/v140-a1.patchpart ]; then cat src/v140-a1.patchpart src/v140-a2.patchpart src/v140-a3.patchpart src/v140-a4.patchpart > src/v140-a.patch; cat src/v140-b1.patchpart src/v140-b2.patchpart src/v140-b3.patchpart src/v140-b4.patchpart src/v140-b5.patchpart > src/v140-b.patch; git apply src/v140-a.patch src/v140-b.patch; fi
       - run: if [ -f src/v150-version.patch ]; then git apply src/v150-version.patch; fi
       - run: if [ -f src/v160-version.patch ]; then git apply src/v160-version.patch; fi
+      - run: if [ -f src/v170-version.patch ]; then git apply src/v170-version.patch; fi
       - name: Polices
         run: |
           mkdir -p src/fonts
@@ -39,7 +40,7 @@ jobs:
           grep -q 'id="findbar"' src/index.html
           grep -q 'data-theme="graphite"' src/styles.css
           if grep -q 'data-theme="papier"' src/styles.css; then exit 1; fi
-          node -e "if (require('./package.json').version !== '1.6.0') process.exit(1)"
+          node -e "if (require('./package.json').version !== '1.7.0') process.exit(1)"
       - run: npm ci
       - run: npm test
       - run: npm run dist:win
@@ -73,3 +74,20 @@ jobs:
             Courses et Laverie rangent toutes seules les petits achats : Carrefour, Monster, Uber Eats, laverie, pressing.
             Le bandeau dit par exemple « Monster 2,80 € → Courses ».
             Les mots se changent dans Réglages, Petites dépenses.
+
+            Une rentrée a un début obligatoire et une fin facultative.
+            Sans fin, elle revient chaque mois. Même début et même fin : une seule fois.
+
+            Les Réglages, et les longues sections de Ce mois, s'ouvrent en accordéon.
+            L'en-tête résume, par exemple « 10 charges · 847 € ». On clique pour voir le détail.
+
+            À côté de Déjà en poche, l'interrupteur dit Report ou À zéro.
+
+            Les explications ne sont plus affichées en permanence.
+            Une petite icône i les montre au survol, au focus ou au clic.
+
+            En fenêtre plus étroite, les montants restent lisibles et les boutons passent en dessous.
+            Mouvements et Charges s'empilent en une colonne.
+
+            Au premier lancement, budget.json est copié une fois vers budget.backup-1.6.json, à côté.
+            Pour revenir à la 1.6.0 : quitter Budget, remplacer budget.json par cette copie, puis réinstaller le programme de la release v1.6.0.
