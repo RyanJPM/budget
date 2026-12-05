@@ -213,10 +213,11 @@ function groupNoticeHtml() {
 
 function addForm() {
   const draft = state.draft;
+  const shownMonth = shown(allRows()).id;
   return `<div class="add-spend">
       ${text("draft.label", draft.label, "Courses, Uber, casque…")}
       ${num("draft.amount", draft.amount)}
-      ${month("draft.end", draft.end)}
+      ${month("draft.end", draft.end || shownMonth)}
       <button type="button" class="primary" data-action="add-expense">Ajouter</button>
     </div>
     <p class="help">Dernier mois vide = une fois. Rempli = chaque mois jusqu’à cette date. Un nom reconnu part dans Petites dépenses : Annuler le retire, Garder séparée le laisse à part.</p>
@@ -278,45 +279,129 @@ function expenseCard(row) {
 function renderSpend(rows) {
   const row = shown(rows);
   const all = state.data.expenses || [];
+  const query = nameKey(state.spendQuery || "");
+  const groups = { now: [], later: [], repeat: [], past: [] };
+  all.forEach((expense, index) => {
+    if (query && !nameKey(expense && expense.label).includes(query)) return;
+    const bucket = E.classifyExpense(expense, row.id);
+    (groups[bucket] || groups.past).push(index);
+  });
+  const sumOf = (indexes) => E.round2(indexes.reduce((sum, index) => sum + E.expenseShownAmount(all[index]), 0));
+  const lines = (indexes) => indexes.map((index) => expenseLine(all[index], index, row.id)).join("");
+  const block = (title, indexes) => {
+    if (!indexes.length) return "";
+    return `<section class="ex-group">
+      <h2>${esc(title)} <span>${esc(E.eur(sumOf(indexes)))}</span></h2>
+      ${lines(indexes)}
+    </section>`;
+  };
+  const pastOpen = !!query || !!(readFolds()["spend-past"]);
+  const past = groups.past.length ? `<section class="fold ex-group ${pastOpen ? "open" : ""}">
+      <div class="fold-bar">
+        <button type="button" class="fold-head" data-action="toggle-fold" data-fold="spend-past" aria-expanded="${pastOpen ? "true" : "false"}">
+          <strong>Passées</strong>
+          <span class="fold-sum">${esc(E.eur(sumOf(groups.past)))}</span>
+        </button>
+      </div>
+      <div class="fold-body">${lines(groups.past)}</div>
+    </section>` : "";
+  const any = groups.now.length || groups.later.length || groups.repeat.length || groups.past.length;
   return `
     <div class="page-head">
       <h1 class="page">Dépenses</h1>
       <p class="sub">${esc(row.label)} : ${esc(E.eur(row.expenses || 0))}.</p>
     </div>
     <article class="card">${addForm()}</article>
-    <section class="section">
-      <h2>Toutes</h2>
-      ${all.map((expense, i) => `<article class="ex-card">
-        <div class="fields">
-          <label class="field">Nom ${text("expenses." + i + ".label", expense.label, "Courses")}</label>
-          ${expense.kind === "installment"
-            ? `<label class="field">Premier prélèvement ${num("expenses." + i + ".first", expense.first)}</label>
-               <label class="field">Prélèvements suivants ${num("expenses." + i + ".next", expense.next)}</label>`
-            : (expense.kind !== "repeat" && Array.isArray(expense.items) && expense.items.length
-              ? `<label class="field">Total <strong>${esc(E.eur(expense.amount || 0))}</strong></label>`
-              : `<label class="field">${expense.kind === "repeat" ? "Montant à chaque fois" : "Montant"} ${num("expenses." + i + ".amount", expense.amount)}</label>`)}
-          <label class="field">Type <select data-bind="expenses.${i}.kind" data-type="text">
-            <option value="once" ${expense.kind === "repeat" || expense.kind === "installment" ? "" : "selected"}>Une fois</option>
-            <option value="repeat" ${expense.kind === "repeat" ? "selected" : ""}>Plusieurs fois</option>
-            <option value="installment" ${expense.kind === "installment" ? "selected" : ""}>Prélèvement</option>
-          </select></label>
-          ${expense.kind === "installment"
-            ? `<label class="field">À partir de ${month("expenses." + i + ".start", expense.start)}</label>
-               <label class="field">Nombre de suivants ${num("expenses." + i + ".count", expense.count)}</label>`
-            : expense.kind === "repeat"
-            ? `<label class="field">À partir de ${month("expenses." + i + ".start", expense.start)}</label>
-               <label class="field">Dernier mois ${month("expenses." + i + ".end", expense.end)}</label>`
-            : `<label class="field">Mois ${month("expenses." + i + ".month", expense.month)}</label>`}
-        </div>
-        ${expense.kind !== "installment" ? `<div class="actions"><button type="button" class="text-btn" data-action="toggle-items" data-index="${i}">${itemsOpen(i) ? "Fermer le détail" : "Détail"}</button></div>${itemEditor(expense, i, (expense.month || expense.start || shown(rows).id))}` : ""}
-        ${skipEditor(expense, i)}
-        <div class="actions"><button type="button" class="text-btn danger" data-action="remove-expense" data-index="${i}">Retirer</button></div>
-      </article>`).join("") || '<p class="empty">Aucune dépense.</p>'}
-      <div class="actions">
-        <button type="button" class="text-btn" data-action="add-installment">Ajouter un prélèvement</button>
-      </div>
-    </section>`;
+    <label class="spend-search">Filtrer <input data-bind="spendQuery" data-type="text" type="search" placeholder="Nom" value="${esc(state.spendQuery || "")}" aria-label="Filtrer les dépenses par nom"></label>
+    ${block("Ce mois", groups.now)}
+    ${block("À venir", groups.later)}
+    ${block("Récurrentes", groups.repeat)}
+    ${past}
+    ${any ? "" : '<p class="empty">Aucune dépense.</p>'}
+    <div class="actions"><button type="button" class="text-btn" data-action="add-installment">Ajouter un prélèvement</button></div>`;
 }
+
+function expenseAmountText(expense) {
+  if (!expense) return "—";
+  const empty = expense.kind !== "installment"
+    && (expense.amount === null || expense.amount === "" || expense.amount === undefined)
+    && !(expense.items && expense.items.length);
+  if (empty) return "—";
+  return E.eur(E.expenseShownAmount(expense));
+}
+
+function expenseWhen(expense) {
+  if (!expense) return "";
+  if (expense.kind === "repeat") {
+    const start = E.parseMonth(expense.start);
+    const end = E.parseMonth(expense.end);
+    const a = start ? E.monthTitle(start) : "";
+    const b = end ? E.monthTitle(end) : "";
+    return a && b ? a + " → " + b : a || b;
+  }
+  if (expense.kind === "installment") {
+    const start = E.parseMonth(expense.start);
+    const times = (Number(expense.count) || 0) + 1;
+    return (start ? E.monthTitle(start) : "") + " · " + times + " fois";
+  }
+  const month = E.parseMonth(expense.month);
+  return month ? E.monthTitle(month) : "";
+}
+
+function expenseBadge(expense) {
+  if (expense && expense.kind === "repeat") return "Plusieurs fois";
+  if (expense && expense.kind === "installment") return "Prélèvement";
+  return "Une fois";
+}
+
+function expenseEdit(expense, index, monthId) {
+  const kind = expense.kind === "repeat" || expense.kind === "installment" ? expense.kind : "once";
+  return `<div class="ex-edit">
+    <div class="fields">
+      <label class="field">Nom ${text("expenses." + index + ".label", expense.label, "Courses")}</label>
+      ${kind === "installment"
+        ? `<label class="field">Premier ${num("expenses." + index + ".first", expense.first)}</label>
+           <label class="field">Suivants ${num("expenses." + index + ".next", expense.next)}</label>`
+        : (kind !== "repeat" && Array.isArray(expense.items) && expense.items.length
+          ? `<label class="field">Total <strong>${esc(E.eur(expense.amount || 0))}</strong></label>`
+          : `<label class="field">Montant ${num("expenses." + index + ".amount", expense.amount)}</label>`)}
+      <label class="field">Type <select data-bind="expenses.${index}.kind" data-type="text">
+        <option value="once" ${kind === "once" ? "selected" : ""}>Une fois</option>
+        <option value="repeat" ${kind === "repeat" ? "selected" : ""}>Plusieurs fois</option>
+        <option value="installment" ${kind === "installment" ? "selected" : ""}>Prélèvement</option>
+      </select></label>
+      ${kind === "installment"
+        ? `<label class="field">À partir de ${month("expenses." + index + ".start", expense.start)}</label>
+           <label class="field">Suivants ${num("expenses." + index + ".count", expense.count)}</label>`
+        : kind === "repeat"
+        ? `<label class="field">Début ${month("expenses." + index + ".start", expense.start)}</label>
+           <label class="field">Fin ${month("expenses." + index + ".end", expense.end)}</label>`
+        : `<label class="field">Mois ${month("expenses." + index + ".month", expense.month)}</label>`}
+    </div>
+    <div class="actions">
+      ${kind !== "installment" ? `<button type="button" class="text-btn" data-action="toggle-items" data-index="${index}">${itemsOpen(index) ? "Fermer le détail" : "Détail"}</button>` : ""}
+      <button type="button" class="text-btn" data-action="skip-month" data-index="${index}" data-month="${esc(monthId)}">Sauter ${esc(monthWord(monthId))}</button>
+      <button type="button" class="text-btn danger" data-action="remove-expense" data-index="${index}">Retirer</button>
+      <button type="button" class="text-btn" data-action="edit-expense" data-index="${index}">Fermer</button>
+    </div>
+    ${kind !== "installment" ? itemEditor(expense, index, expense.month || expense.start || monthId) : ""}
+    ${skipEditor(expense, index)}
+  </div>`;
+}
+
+function expenseLine(expense, index, monthId) {
+  const editing = state.spendEdit === index;
+  return `<div class="ex-item ${editing ? "editing" : ""}">
+    <button type="button" class="ex-row" data-action="edit-expense" data-index="${index}">
+      <span class="ex-name">${esc(expense.label || "Sans nom")}</span>
+      <span class="ex-amt">${esc(expenseAmountText(expense))}</span>
+      <span class="ex-badge">${esc(expenseBadge(expense))}</span>
+      <span class="ex-when">${esc(expenseWhen(expense))}</span>
+    </button>
+    ${editing ? expenseEdit(expense, index, monthId) : ""}
+  </div>`;
+}
+
 
 function renderNow(rows) {
   const row = shown(rows);
@@ -331,7 +416,7 @@ function renderNow(rows) {
         <p class="kicker">RESTE</p>
         <div class="month-switch">
           <button type="button" class="icon-btn" data-action="month" data-dir="-1" aria-label="Mois précédent">‹</button>
-          <h1>${esc(row.label)}</h1>
+          <h1 class="month-title">${esc(row.label)}</h1>
           <button type="button" class="icon-btn" data-action="month" data-dir="1" aria-label="Mois suivant">›</button>
           <span class="chip ${esc(row.status)}">${chip}</span>
           ${row.status === "current" ? "" : '<button type="button" class="text-btn" data-action="month" data-dir="0">Aujourd’hui</button>'}
