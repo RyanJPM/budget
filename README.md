@@ -198,9 +198,9 @@ Schéma d’un ajout (une suppression n’a pas besoin d’`item`, une ligne sai
         "kind": { "enum": ["once", "repeat", "installment"] },
         "label": { "type": "string" },
         "amount": { "type": "number" },
-        "month": { "type": "string" },
-        "start": { "type": "string" },
-        "end": { "type": "string" },
+        "month": { "type": "string", "description": "Pour une rentrée : un seul mois. Égal à start après enregistrement." },
+        "start": { "type": "string", "description": "Premier mois d’une rentrée, AAAA-MM." },
+        "end": { "type": "string", "description": "Dernier mois d’une rentrée. Vide = sans limite." },
         "first": { "type": "number" },
         "next": { "type": "number" },
         "count": { "type": "integer" },
@@ -215,7 +215,7 @@ Schéma d’un ajout (une suppression n’a pas besoin d’`item`, une ligne sai
 
 Un second `add` avec le même `externalId` et les mêmes chiffres ne crée pas de doublon. Pour changer le montant, envoie `update`. Un `add` différent pour le même `externalId` est refusé.
 
-Autre rentrée (argent reçu en plus du salaire, ajouté au mois) :
+Autre rentrée (argent reçu en plus du salaire). `month` seul = un seul mois (`start` et `end` égaux). `start` obligatoire si on ne met pas `month`. `end` vide = chaque mois à partir de `start`, sans limite. `month` est toujours recopié égal à `start`, pour qu’une version 1.6 relise au moins le mois de début.
 
 ```json
 {
@@ -225,6 +225,19 @@ Autre rentrée (argent reçu en plus du salaire, ajouté au mois) :
   "target": "income",
   "externalId": "grok-action-logement-2026-12",
   "item": { "label": "Action Logement", "amount": 180, "month": "2026-12" }
+}
+```
+
+Plusieurs mois, de décembre 2026 à décembre 2027 inclus :
+
+```json
+{
+  "version": 1,
+  "source": "grok",
+  "op": "add",
+  "target": "income",
+  "externalId": "grok-prime-2026",
+  "item": { "label": "Prime d’activité", "amount": 90, "start": "2026-12", "end": "2027-12" }
 }
 ```
 
@@ -270,11 +283,25 @@ Petite dépense rangée dans une dépense du mois (Courses, Laverie, …). `cate
 
 Au démarrage, et à chaque lecture du dossier, un bandeau liste ce qui a été ajouté, modifié, supprimé, ignoré ou refusé. On le ferme, il ne bloque pas la page.
 
-Dans Réglages, Autres rentrées est une liste (libellé, mois, montant). L’extra d’un mois différent retire toujours de l’argent.
+Dans Réglages, Autres rentrées est une liste (libellé, début, fin, montant). La fin vide continue chaque mois. Le même début et la même fin ne comptent qu’une fois. L’extra d’un mois différent retire toujours de l’argent.
 
-Sur Ce mois, à côté de Déjà en poche, la case Reporter est cochée : le reste des mois d’avant s’accumule, comme avant. Décoche-la pour voir chaque mois seul, comme s’il partait de 0 €. Ce choix reste sur cet ordinateur, il n’est pas dans le fichier de profil.
+Sur Ce mois, à côté de Déjà en poche, l’interrupteur **Report** est allumé : le reste des mois d’avant s’accumule. **À zéro** montre le mois seul. Ce choix reste sur cet ordinateur, il n’est pas dans le fichier de profil.
 
 Dans Dépenses, Détail ouvre les lignes (jour, note, montant) dont la somme fait le total. Une dépense ancienne, avec seulement un montant, continue de compter tant qu’on n’ajoute pas de ligne.
+
+## Revenir à la version 1.6.0
+
+La version 1.6.0 reste publiée : https://github.com/RyanJPM/budget/releases/tag/v1.6.0
+
+Au premier lancement de la 1.7, le programme copie `budget.json` vers `budget.backup-1.6.json`, dans le même dossier (`%APPDATA%\budget`, à côté du budget). Cette copie n’est faite qu’une fois : un second lancement ne l’écrase pas.
+
+Les rentrées enregistrées par la 1.7 gardent le champ `month`, égal au mois de début. La 1.6 les ouvre donc sans erreur. Elle ne compte qu’une fois, au mois de début. Une rentrée qui continue plusieurs mois ne se voit en entier que dans la 1.7.
+
+Pour retrouver exactement les chiffres d’avant la 1.7 :
+
+1. Quitte Budget.
+2. Dans le dossier du budget, remplace `budget.json` par une copie de `budget.backup-1.6.json` (garde la copie de côté).
+3. Réinstalle le programme de la 1.6.0 : télécharge `Budget-Setup.zip` de cette release, extrais-le, lance `Budget.exe`.
 
 ## Saisie
 

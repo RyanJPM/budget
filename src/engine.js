@@ -162,6 +162,37 @@
     delete data.mac;
     delete data.pc;
     if (!Array.isArray(data.groupRules)) data.groupRules = defaultGroupRules();
+    migrateIncomes(data);
+  }
+
+  function monthText(value) {
+    const parsed = parseMonth(value);
+    return parsed ? monthId(parsed) : "";
+  }
+
+  function migrateIncomes(data) {
+    for (const item of data.incomes || []) {
+      if (!item || typeof item !== "object") continue;
+      const legacy = monthText(item.month);
+      if (!monthText(item.start)) {
+        if (!legacy) continue;
+        item.start = legacy;
+        item.end = legacy;
+      }
+      item.month = monthText(item.start);
+      if (item.end) {
+        const end = monthText(item.end);
+        if (end) item.end = end;
+      }
+    }
+  }
+
+  function incomeActive(item, ym) {
+    const start = parseMonth(item && (item.start || item.month));
+    if (!start || cmpMonth(ym, start) < 0) return false;
+    const end = parseMonth(item && item.end);
+    if (end && cmpMonth(ym, end) > 0) return false;
+    return true;
   }
 
   function blankBudget(date) {
@@ -375,9 +406,8 @@
       const incomeDetail = [];
       let otherIncome = 0;
       for (const item of data.incomes || []) {
-        const when = parseMonth(item.month);
         const amount = Number(item.amount) || 0;
-        if (!(item.label || "").trim() || !when || amount <= 0 || cmpMonth(when, ym) !== 0) continue;
+        if (!(item.label || "").trim() || amount <= 0 || !incomeActive(item, ym)) continue;
         const rounded = round2(amount);
         otherIncome += rounded;
         incomeDetail.push({ label: String(item.label).trim(), amount: rounded });
@@ -600,5 +630,6 @@
     shiftMonth,
     defaultGroupRules,
     matchGroup,
+    incomeActive,
   };
 });

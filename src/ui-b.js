@@ -27,11 +27,254 @@
         <button type="button" class="text-btn" data-action="add-group">Ajouter une catégorie</button>
       </div>
     </section>
+    <section class="section">
+      <h2>Apparence</h2>
+      <p class="help">Cinq apparences. Clair et sombre seulement pour Défaut. Le choix reste sur cet ordinateur.</p>
+      <div class="actions"><button type="button" class="text-btn" data-action="open-design">Choisir l’apparence</button></div>
+    </section>
     <section class="section danger-zone">
       <h2>Remise à zéro</h2>
       <p class="help">Efface les chiffres de ce profil seulement. Les autres profils restent.</p>
       <div class="actions"><button type="button" class="text-btn danger" data-action="reset">Revenir aux chiffres de départ</button></div>
     </section>`;
+}
+
+const FOLD_GROUPS = [
+  ["argent", "Argent et rentrées", ["Argent", "Autres rentrées", "Un mois différent"]],
+  ["charges", "Charges", ["Charges"]],
+  ["places", "Placements", ["Investissements", "Objets vendus"]],
+  ["dettes", "Dettes et prêts", ["Dettes", "Prêts", "On me doit"]],
+  ["petites", "Petites dépenses", ["Petites dépenses"]],
+  ["demandes", "Demandes reçues", ["Demandes reçues"]],
+  ["apparence", "Apparence", ["Apparence"]],
+  ["profil", "Profil et données", ["Remise à zéro"]],
+];
+
+function readFolds() {
+  try {
+    return JSON.parse(localStorage.getItem("budget-folds") || "{}") || {};
+  } catch (err) {
+    return {};
+  }
+}
+
+function writeFolds(data) {
+  try {
+    localStorage.setItem("budget-folds", JSON.stringify(data));
+  } catch (err) { /* préférence locale indisponible */ }
+}
+
+function foldLookup() {
+  const map = {};
+  FOLD_GROUPS.forEach(([id, title, names]) => {
+    names.forEach((name) => { map[name] = { id, title }; });
+  });
+  return map;
+}
+
+function namedCount(list, field) {
+  return (list || []).filter((item) => String((item && item[field]) || "").trim()).length;
+}
+
+function summaryFor(id) {
+  const data = state.data || {};
+  if (id === "charges") {
+    const rows = (data.charges || []).filter((row) => String(row.name || "").trim());
+    const total = E.round2(rows.reduce((sum, row) => sum + (Number(row.amount) || 0), 0));
+    if (!rows.length) return "Aucune charge";
+    return rows.length + " charge" + (rows.length > 1 ? "s" : "") + " · " + E.eur(total);
+  }
+  if (id === "argent") {
+    const n = namedCount(data.incomes, "label");
+    const bits = ["Salaire " + E.eur(data.salary || 0)];
+    if (n) bits.push(n + " rentrée" + (n > 1 ? "s" : ""));
+    return bits.join(" · ");
+  }
+  if (id === "places") {
+    const placed = namedCount(data.investments, "name");
+    const sales = namedCount(data.sales, "label");
+    const bits = [];
+    if (placed) bits.push(placed + " placement" + (placed > 1 ? "s" : ""));
+    if (sales) bits.push(sales + " vente" + (sales > 1 ? "s" : ""));
+    return bits.join(" · ") || "Rien de placé";
+  }
+  if (id === "dettes") {
+    const debts = (data.debts || []).filter((row) => String(row.person || "").trim());
+    const loans = (data.loans || []).filter((row) => String(row.label || "").trim());
+    const n = debts.length + loans.length;
+    const total = E.round2(
+      debts.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+      + loans.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
+    );
+    if (!n) return "Aucune dette";
+    return n + (n > 1 ? " dettes" : " dette") + " · " + E.eur(total);
+  }
+  if (id === "petites") {
+    const rules = (data.groupRules || []).filter((rule) => String(rule.label || "").trim());
+    const words = rules.reduce((sum, rule) => sum + ((rule.keywords || []).length), 0);
+    if (!rules.length) return "Aucun mot";
+    return rules.length + " catégorie" + (rules.length > 1 ? "s" : "") + " · " + words + " mot" + (words > 1 ? "s" : "");
+  }
+  if (id === "demandes") return "Dossier d’import";
+  if (id === "apparence") {
+    const look = readLook();
+    const theme = THEMES.find((item) => item.id === look.theme);
+    return (theme ? theme.name : "Défaut") + (look.theme === "default" && look.mode === "dark" ? " · sombre" : "");
+  }
+  if (id === "profil") return "Ce profil seulement";
+  return "";
+}
+
+function dressNowCards(view) {
+  const titles = state.page === "now"
+    ? { Charges: "now-charges", Dépenses: "now-spend", Dettes: "now-debts" }
+    : state.page === "spend"
+      ? { Toutes: "spend-all" }
+      : null;
+  if (!titles) return;
+  const open = readFolds();
+  view.querySelectorAll("article.card, section.section").forEach((card) => {
+    if (card.dataset.folded) return;
+    const h2 = card.querySelector(":scope > h2");
+    if (!h2) return;
+    const id = titles[h2.textContent.trim()];
+    if (!id) return;
+    const help = card.querySelector(":scope > p.help");
+    const total = card.querySelector(".line.total strong");
+    const body = document.createElement("div");
+    body.className = "fold-body";
+    while (h2.nextSibling) body.appendChild(h2.nextSibling);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "fold-head";
+    btn.dataset.action = "toggle-fold";
+    btn.dataset.fold = id;
+    const shown = !!open[id];
+    btn.setAttribute("aria-expanded", shown ? "true" : "false");
+    btn.appendChild(h2);
+    if (total && total.textContent.trim()) {
+      const sum = document.createElement("span");
+      sum.className = "fold-sum";
+      sum.textContent = total.textContent.trim();
+      btn.appendChild(sum);
+    }
+    const bar = document.createElement("div");
+    bar.className = "fold-bar";
+    bar.appendChild(btn);
+    if (help) {
+      const info = makeInfo(help.textContent);
+      if (info) bar.appendChild(info);
+    }
+    card.insertBefore(bar, card.firstChild);
+    card.appendChild(body);
+    card.classList.toggle("open", shown);
+    card.classList.add("foldable");
+    card.dataset.folded = "1";
+  });
+}
+
+function dressFolds() {
+  const view = document.getElementById("view");
+  if (!view || !state || !state.data) return;
+  dressNowCards(view);
+  dressHints(view);
+  if (state.page !== "settings") return;
+  const sections = [...view.querySelectorAll("section.section")];
+  if (!sections.length) return;
+  const known = foldLookup();
+  const buckets = new Map();
+  const order = [];
+  sections.forEach((section) => {
+    const heading = section.querySelector("h2");
+    const name = heading ? heading.textContent.trim() : "";
+    const group = known[name] || { id: "autre-" + name, title: name || "Autre" };
+    if (!buckets.has(group.id)) {
+      buckets.set(group.id, { id: group.id, title: group.title, sections: [], help: "" });
+      order.push(group.id);
+    }
+    const bucket = buckets.get(group.id);
+    const help = section.querySelector("p.help");
+    if (help && !bucket.help) bucket.help = help.textContent.replace(/\s+/g, " ").trim();
+    bucket.sections.push(section);
+  });
+  const rank = {};
+  FOLD_GROUPS.forEach((row, index) => { rank[row[0]] = index; });
+  order.sort((a, b) => (rank[a] == null ? 99 : rank[a]) - (rank[b] == null ? 99 : rank[b]));
+  const open = readFolds();
+  const live = view.querySelector(".live");
+  const frag = document.createDocumentFragment();
+  order.forEach((id) => {
+    const bucket = buckets.get(id);
+    if (bucket.sections.length === 1) {
+      const heading = bucket.sections[0].querySelector("h2");
+      if (heading && heading.textContent.trim() === bucket.title) heading.classList.add("fold-dup");
+    }
+    const fold = document.createElement("section");
+    fold.className = "fold" + (open[id] ? " open" : "");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "fold-head";
+    btn.dataset.action = "toggle-fold";
+    btn.dataset.fold = id;
+    btn.setAttribute("aria-expanded", open[id] ? "true" : "false");
+    const title = document.createElement("strong");
+    title.textContent = bucket.title;
+    const sum = document.createElement("span");
+    sum.className = "fold-sum";
+    sum.textContent = summaryFor(id);
+    btn.append(title, sum);
+    const bar = document.createElement("div");
+    bar.className = "fold-bar";
+    bar.appendChild(btn);
+    if (bucket.help) {
+      const info = makeInfo(bucket.help);
+      if (info) bar.appendChild(info);
+    }
+    const body = document.createElement("div");
+    body.className = "fold-body";
+    bucket.sections.forEach((section) => body.appendChild(section));
+    fold.append(bar, body);
+    frag.appendChild(fold);
+  });
+  view.replaceChildren();
+  if (live) view.appendChild(live);
+  view.appendChild(frag);
+  dressHints(view);
+}
+
+function makeInfo(text) {
+  const tip = String(text || "").replace(/\s+/g, " ").trim();
+  if (!tip) return null;
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "info";
+  btn.dataset.action = "info";
+  btn.dataset.tip = tip;
+  btn.setAttribute("aria-label", tip);
+  btn.textContent = "i";
+  return btn;
+}
+
+function dressHints(root) {
+  if (!root) return;
+  root.querySelectorAll("p.help, .hero .sub, .side-foot em, .note").forEach((el) => {
+    if (el.dataset.hinted) return;
+    if (el.classList.contains("inbox-path") || el.classList.contains("inbox-error") || el.classList.contains("inbox-default")) return;
+    const text = el.textContent.replace(/\s+/g, " ").trim();
+    if (!text) return;
+    el.dataset.hinted = "1";
+    el.classList.add("hint-src");
+    const btn = makeInfo(text);
+    if (btn) el.after(btn);
+  });
+  const foot = document.querySelector(".side-foot em");
+  if (foot && !foot.dataset.hinted) {
+    const text = foot.textContent.replace(/\s+/g, " ").trim();
+    foot.dataset.hinted = "1";
+    foot.classList.add("hint-src");
+    const btn = makeInfo(text);
+    if (btn) foot.after(btn);
+  }
 }
 
 function render() {
@@ -178,7 +421,10 @@ function blank(list) {
   if (list === "sales") return { label: "", month: shown(allRows()).id, amount: 0 };
   if (list === "debts") return { person: "", amount: 0, paid: 0, cap: null, mode: "Progressif", settled: false, pause: false, halfBills: false, after: "", start: "" };
   if (list === "receivables") return { person: "", amount: 0, month: "", received: false };
-  if (list === "incomes") return { label: "", amount: null, month: shown(allRows()).id };
+  if (list === "incomes") {
+    const id = shown(allRows()).id;
+    return { label: "", amount: null, start: id, end: id, month: id };
+  }
   return { month: "", salary: null, extra: null, extraLabel: "", rent: null };
 }
 
@@ -242,6 +488,27 @@ function onClick(event) {
   const action = event.target.closest("[data-action]");
   if (!action) return;
   const kind = action.dataset.action;
+  if (kind === "info") {
+    const was = action.classList.contains("open");
+    document.querySelectorAll(".info.open").forEach((el) => el.classList.remove("open"));
+    if (!was) action.classList.add("open");
+    return;
+  }
+  if (kind === "toggle-fold") {
+    const id = action.dataset.fold;
+    const open = readFolds();
+    open[id] = !open[id];
+    writeFolds(open);
+    const box = action.closest(".fold, .foldable");
+    if (box) box.classList.toggle("open", !!open[id]);
+    action.setAttribute("aria-expanded", open[id] ? "true" : "false");
+    return;
+  }
+  if (kind === "toggle-carry") {
+    writeCarry(!carryOn());
+    render();
+    return;
+  }
   if (kind === "month") {
     const rows = allRows();
     const dir = Number(action.dataset.dir);
@@ -750,6 +1017,11 @@ function onField(event) {
     else {
       setByPath(state.data, bind, value);
       if (/^expenses\.\d+\.items\./.test(bind)) syncExpenseAmount(state.data.expenses[Number(bind.split(".")[1])]);
+      const incomeStart = bind.match(/^incomes\.(\d+)\.start$/);
+      if (incomeStart) {
+        const row = state.data.incomes[Number(incomeStart[1])];
+        if (row) row.month = value || "";
+      }
       persist();
     }
   }
@@ -828,6 +1100,7 @@ async function boot() {
 }
 
 boot();
+queueMicrotask(dressFolds);
 
 window.BudgetInboxHost = {
   ready() {

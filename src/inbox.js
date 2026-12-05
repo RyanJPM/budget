@@ -185,10 +185,20 @@
     const label = cleanLabel(item.label);
     if (!label.ok) return label;
     const amount = positive(item.amount);
-    const month = monthOf(item.month);
     if (amount == null) return fail("montant invalide");
-    if (!month) return fail("mois invalide (AAAA-MM)");
-    return { ok: true, value: { label: label.value, amount, month, externalId: meta.externalId, source: meta.source } };
+    const hasStart = item.start != null && String(item.start).trim() !== "";
+    const start = monthOf(hasStart ? item.start : item.month);
+    if (!start) return fail("mois invalide (AAAA-MM)");
+    let end = "";
+    if (!hasStart) end = start;
+    else if (item.end != null && String(item.end).trim() !== "") {
+      end = monthOf(item.end);
+      if (!end) return fail("mois invalide (AAAA-MM)");
+      if (end < start) return fail("dernier mois avant le début");
+    }
+    const value = { label: label.value, amount, start, month: start, externalId: meta.externalId, source: meta.source };
+    if (end) value.end = end;
+    return { ok: true, value };
   }
 
   function buildItem(target, item, meta) {
@@ -199,7 +209,10 @@
   }
 
   function signature(target, item) {
-    if (target === "sale" || target === "income") {
+    if (target === "income") {
+      return JSON.stringify({ label: item.label, amount: item.amount, start: item.start || item.month, end: item.end || "", month: item.month || item.start });
+    }
+    if (target === "sale") {
       return JSON.stringify({ label: item.label, amount: item.amount, month: item.month });
     }
     return JSON.stringify({
@@ -343,7 +356,12 @@
   }
 
   function detailOf(target, item) {
-    if (target === "sale" || target === "income") return eur(item.amount) + ", " + item.month;
+    if (target === "income") {
+      if (item.start && item.end && item.end !== item.start) return eur(item.amount) + ", " + item.start + " → " + item.end;
+      if (item.start && !item.end) return eur(item.amount) + ", dès " + item.start;
+      return eur(item.amount) + ", " + (item.month || item.start || "");
+    }
+    if (target === "sale") return eur(item.amount) + ", " + item.month;
     if (item.kind === "repeat") return eur(item.amount) + ", " + item.start + " → " + item.end;
     if (item.kind === "installment") return "prélèvement " + eur(item.first) + " puis " + eur(item.next) + " × " + item.count;
     return eur(item.amount) + ", " + item.month;
@@ -383,6 +401,22 @@
     if (!built.ok) return built;
     if (existing.skip && item.skip == null) built.value.skip = existing.skip.slice();
     return built;
+  }
+
+  function mergeIncome(existing, item, meta) {
+    const next = {
+      label: item.label != null && item.label !== "" ? item.label : existing.label,
+      amount: item.amount != null && item.amount !== "" ? item.amount : existing.amount,
+      start: existing.start || existing.month,
+      end: existing.end || "",
+    };
+    if (item.start != null && String(item.start).trim() !== "") next.start = item.start;
+    if (item.end != null) next.end = item.end;
+    if ((item.start == null || String(item.start).trim() === "") && item.month != null && String(item.month).trim() !== "") {
+      next.start = item.month;
+      next.end = item.month;
+    }
+    return buildIncome(next, meta);
   }
 
   function mergeSale(existing, item, meta) {
@@ -833,7 +867,7 @@
     const built = request.target === "sale"
       ? mergeSale(existing, request.item, meta)
       : request.target === "income"
-        ? mergeSale(existing, request.item, meta)
+        ? mergeIncome(existing, request.item, meta)
         : mergeExpense(existing, request.item, meta);
     if (!built.ok) return built;
     if (request.target === "expense") {

@@ -273,6 +273,7 @@
     window.render = function () {
       baseRender();
       paint();
+      if (typeof dressFolds === "function") dressFolds();
     };
   }
 
