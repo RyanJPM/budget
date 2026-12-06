@@ -140,5 +140,5 @@ test("la copie du budget 1.6 est faite une seule fois", () => {
   assert.match(fs.readFileSync(path.join(__dirname, "../electron/main.js"), "utf8"), /backupBudgetOnce\(budgetFile\(\)\)/);
   assert.match(fs.readFileSync(path.join(__dirname, "../src/ui-a.js"), "utf8"), /toggle-carry/);
   assert.match(fs.readFileSync(path.join(__dirname, "../src/ui-b.js"), "utf8"), /dressFolds/);
-  assert.match(fs.readFileSync(path.join(__dirname, "../src/ui-b.js"), "utf8"), /Argent et rentrées/);
+  assert.match(fs.readFileSync(path.join(__dirname, "../src/ui-b.js"), "utf8"), /Rentrées d'argent/);
 });

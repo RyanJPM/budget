@@ -70,6 +70,17 @@ function infoTip(text) {
   return `<button type="button" class="info" data-action="info" data-tip="${esc(tip)}" aria-label="${esc(tip)}">i</button>`;
 }
 
+function shareMark() {
+  return `<button type="button" class="info share" data-action="info" data-tip="Moitié partagée" aria-label="Moitié partagée"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="2.1"/><circle cx="16" cy="9" r="1.7"/><path d="M4.6 17.4c.6-2.1 2.3-3.2 4.4-3.2s3.8 1.1 4.4 3.2"/><path d="M14.2 14.5c1.1-.4 2.2-.3 3.2.3 1 .7 1.5 1.6 1.8 2.6"/></svg></button>`;
+}
+
+function ledgerTip(label, note) {
+  if (!note) return "";
+  if (label === "Charges" || label === "Dépenses" || label === "Remboursements") return "";
+  if (/^Paye\b/.test(label)) return "";
+  return infoTip(note);
+}
+
 function carrySwitch() {
   const on = carryOn();
   const tip = on ? "Le reste des mois d’avant est reporté." : "Chaque mois part de zéro.";
@@ -220,7 +231,7 @@ function addForm() {
       ${month("draft.end", draft.end || shownMonth)}
       <button type="button" class="primary" data-action="add-expense">Ajouter</button>
     </div>
-    <p class="help">Dernier mois vide = une fois. Rempli = chaque mois jusqu’à cette date. Un nom reconnu part dans Petites dépenses : Annuler le retire, Garder séparée le laisse à part.</p>
+    <p class="help">Dernier mois vide = une fois. Rempli = chaque mois jusqu’à cette date. Un nom reconnu part dans Dépenses : Annuler le retire, Garder séparée le laisse à part.</p>
     ${groupNoticeHtml()}`;
 }
 
@@ -251,7 +262,7 @@ function itemEditor(expense, index, monthId) {
 
 function expenseCard(row) {
   const lines = row.expensesDetail || [];
-  return `<article class="card">
+  return `<article class="card spend-card">
     <h2>Dépenses</h2>
     ${lines.map((item) => {
       const expense = (state.data.expenses || [])[item.index];
@@ -259,7 +270,6 @@ function expenseCard(row) {
       return `<div class="spend-block">
       <div class="spend">
       <button type="button" class="text-btn spend-name" data-action="toggle-items" data-index="${item.index}">${esc(item.label)}</button>
-      ${infoTip(item.note)}
       ${listed ? `<strong class="num">${esc(E.eur(item.amount))}</strong>` : num(expenseAmountBind(item, row.id), item.amount)}
       <span class="spend-actions">
         <button type="button" class="text-btn" data-action="toggle-items" data-index="${item.index}">${itemsOpen(item.index) ? "Fermer" : "Détail"}</button>
@@ -312,13 +322,18 @@ function renderSpend(rows) {
       <p class="sub">${esc(row.label)} : ${esc(E.eur(row.expenses || 0))}.</p>
     </div>
     <article class="card">${addForm()}</article>
-    <label class="spend-search">Filtrer <input data-bind="spendQuery" data-type="text" type="search" placeholder="Nom" value="${esc(state.spendQuery || "")}" aria-label="Filtrer les dépenses par nom"></label>
-    ${block("Ce mois", groups.now)}
-    ${block("À venir", groups.later)}
-    ${block("Récurrentes", groups.repeat)}
-    ${past}
-    ${any ? "" : '<p class="empty">Aucune dépense.</p>'}
-    <div class="actions"><button type="button" class="text-btn" data-action="add-installment">Ajouter un prélèvement</button></div>`;
+    <div class="spend-page">
+      <label class="spend-search">
+        <svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.2"/><path d="M10.4 10.4 13 13"/></svg>
+        <input data-bind="spendQuery" data-type="text" type="search" placeholder="Filtrer par nom" value="${esc(state.spendQuery || "")}" aria-label="Filtrer les dépenses par nom">
+      </label>
+      ${block("Ce mois", groups.now)}
+      ${block("À venir", groups.later)}
+      ${block("Récurrentes", groups.repeat)}
+      ${past}
+      ${any ? "" : '<p class="empty">Aucune dépense.</p>'}
+      <div class="actions"><button type="button" class="text-btn" data-action="add-installment">Ajouter un prélèvement</button></div>
+    </div>`;
 }
 
 function expenseAmountText(expense) {
@@ -392,11 +407,12 @@ function expenseEdit(expense, index, monthId) {
 function expenseLine(expense, index, monthId) {
   const editing = state.spendEdit === index;
   return `<div class="ex-item ${editing ? "editing" : ""}">
-    <button type="button" class="ex-row" data-action="edit-expense" data-index="${index}">
+    <button type="button" class="ex-row" data-action="edit-expense" data-index="${index}" aria-expanded="${editing ? "true" : "false"}">
       <span class="ex-name">${esc(expense.label || "Sans nom")}</span>
       <span class="ex-amt">${esc(expenseAmountText(expense))}</span>
       <span class="ex-badge">${esc(expenseBadge(expense))}</span>
       <span class="ex-when">${esc(expenseWhen(expense))}</span>
+      <svg class="ex-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5"/></svg>
     </button>
     ${editing ? expenseEdit(expense, index, monthId) : ""}
   </div>`;
@@ -438,7 +454,7 @@ function renderNow(rows) {
           const amount = signed(line.amount);
           const carryBox = line.label === "Déjà en poche" ? carrySwitch() : "";
           return `<div class="line">
-            <span>${esc(line.label)}${infoTip(line.note)}${carryBox}</span>
+            <span>${esc(line.label)}${ledgerTip(line.label, line.note)}${carryBox}</span>
             <strong class="num ${amount.cls}">${esc(amount.text)}</strong>
             <strong class="num">${esc(E.eur(line.run))}</strong>
           </div>`;
@@ -449,7 +465,7 @@ function renderNow(rows) {
         <article class="card">
           <h2>Charges</h2>
           ${row.chargesDetail.map((item) => `<div class="charge">
-            <span>${esc(item.name)}${infoTip(item.shared ? "Moitié partagée." : item.note)}</span>
+            <span>${esc(item.name)}${item.shared ? shareMark() : ""}</span>
             <strong class="num">${esc(E.eur(item.amount))}</strong>
           </div>`).join("")}
           <div class="line total"><span>Total</span><span></span><strong class="num">${esc(E.eur(row.charges))}</strong></div>
@@ -585,12 +601,51 @@ function check(bind, value, label) {
   return `<label class="check"><input data-bind="${bind}" data-type="check" type="checkbox" ${value ? "checked" : ""}>${esc(label)}</label>`;
 }
 
+function debtCardHtml(debt, i) {
+  return `<article class="debt-card">
+        <div class="fields">
+          <label class="field">Personne ${text("debts." + i + ".person", debt.person, "Prénom")}</label>
+          <label class="field">Dette ${num("debts." + i + ".amount", debt.amount)}</label>
+          <label class="field">Déjà payé ${num("debts." + i + ".paid", debt.paid)}</label>
+          <label class="field">Plafond / mois ${num("debts." + i + ".cap", debt.cap)}</label>
+          <label class="field">Mode <select data-bind="debts.${i}.mode" data-type="text">
+            <option ${debt.mode !== "Solde entier" ? "selected" : ""}>Progressif</option>
+            <option ${debt.mode === "Solde entier" ? "selected" : ""}>Solde entier</option>
+          </select></label>
+          <label class="field">À partir de ${month("debts." + i + ".start", debt.start)}</label>
+          <label class="field grow">Seulement après ${text("debts." + i + ".after", debt.after, "Nom de la personne au-dessus")}</label>
+        </div>
+        <div class="debt-top" style="margin-top:12px">
+          <div class="checks">
+            ${check("debts." + i + ".halfBills", debt.halfBills, "Moitié des factures")}
+            ${check("debts." + i + ".pause", debt.pause, "Pause")}
+            ${check("debts." + i + ".settled", debt.settled, "Réglé")}
+          </div>
+          <button type="button" class="text-btn danger" data-action="remove" data-list="debts" data-index="${i}">Retirer</button>
+        </div>
+      </article>`;
+}
+
+function pastDebtsHtml(data) {
+  const past = (data.debts || []).map((debt, i) => ({ debt, i })).filter((item) => item.debt.settled);
+  const pastOpen = !!(readFolds()["debts-past"]);
+  return `<section class="fold subfold ${pastOpen ? "open" : ""}">
+      <div class="fold-bar">
+        <button type="button" class="fold-head" data-action="toggle-fold" data-fold="debts-past" aria-expanded="${pastOpen ? "true" : "false"}">
+          <strong>Dettes passées</strong>
+          <span class="fold-sum">${past.length}</span>
+        </button>
+      </div>
+      <div class="fold-body">${past.map((item) => debtCardHtml(item.debt, item.i)).join("") || '<p class="empty">Aucune dette réglée.</p>'}</div>
+    </section>`;
+}
+
 function renderSettings() {
   const data = state.data;
   return `
     <div class="live">
       <div id="live-reste"></div>
-      <span id="save-state">Les cases violettes se recalculent tout de suite</span>
+      <span id="save-state">Les cases se recalculent tout de suite</span>
     </div>
     <section class="section">
       <h2>Argent</h2>
@@ -626,9 +681,10 @@ function renderSettings() {
       <div class="actions"><button type="button" class="text-btn" data-action="add" data-list="sales">Ajouter un objet vendu</button></div>
     </section>
     <section class="section">
-      <h2>Dettes</h2>
+      <h2>Dettes actuelles</h2>
       <p class="help">L’ordre des cartes est l’ordre de paiement. Plafond vide : pas de limite. Solde entier : seulement si le reste suffit. Seulement après : la personne nommée doit être soldée. Pause arrête le versement. Réglé met la dette à zéro. Le minimum à garder reste dans la poche.</p>
-      ${data.debts.map((debt, i) => `<article class="debt-card">
+      ${pastDebtsHtml(data)}
+      ${data.debts.map((debt, i) => debt.settled ? "" : `<article class="debt-card">
         <div class="fields">
           <label class="field">Personne ${text("debts." + i + ".person", debt.person, "Prénom")}</label>
           <label class="field">Dette ${num("debts." + i + ".amount", debt.amount)}</label>

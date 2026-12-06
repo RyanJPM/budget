@@ -319,7 +319,7 @@ test("les réglages et la saisie montrent le regroupement", () => {
   assert.match(uiA, /data-action="undo-group"/);
   assert.match(uiA, /data-action="separate-group"/);
   assert.match(uiA, /Garder séparée/);
-  assert.match(uiB, /Petites dépenses/);
+  assert.match(uiB, /Nouvelle catégorie/);
   assert.match(uiB, /data-action="add-keyword"/);
   assert.match(uiB, /data-action="remove-keyword"/);
   assert.match(uiB, /data-action="add-group"/);

@@ -215,6 +215,11 @@
     return Number.isFinite(amount) ? amount : 0;
   }
 
+  function canonTheme(id) {
+    const keep = { graphite: 1, encre: 1, noyer: 1, neige: 1, sable: 1, sauge: 1 };
+    return keep[id] ? id : "graphite";
+  }
+
   function incomeActive(item, ym) {
     const start = parseMonth(item && (item.start || item.month));
     if (!start || cmpMonth(ym, start) < 0) return false;
@@ -661,5 +666,6 @@
     incomeActive,
     classifyExpense,
     expenseShownAmount,
+    canonTheme,
   };
 });
