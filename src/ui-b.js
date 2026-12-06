@@ -7,7 +7,7 @@
       <div class="actions"><button type="button" class="text-btn" data-action="add" data-list="exceptions">Ajouter un mois</button></div>
     </section>
     <section class="section">
-      <h2>Petites dépenses</h2>
+      <h2>Dépenses</h2>
       <p class="help">Un achat ponctuel dont le nom contient un de ces mots entiers devient une ligne de la dépense du mois. Les majuscules et les accents ne comptent pas. « Free » ne prend pas « Freezer ». Le total est la somme des lignes.</p>
       ${(data.groupRules || []).map((rule, i) => `<article class="ex-card">
         <div class="fields">
@@ -29,7 +29,7 @@
     </section>
     <section class="section">
       <h2>Apparence</h2>
-      <p class="help">Cinq apparences. Clair et sombre seulement pour Défaut. Le choix reste sur cet ordinateur.</p>
+      <p class="help">Six apparences. Le choix reste sur cet ordinateur.</p>
       <div class="actions"><button type="button" class="text-btn" data-action="open-design">Choisir l’apparence</button></div>
     </section>
     <section class="section danger-zone">
@@ -40,12 +40,12 @@
 }
 
 const FOLD_GROUPS = [
-  ["argent", "Argent et rentrées", ["Argent", "Autres rentrées", "Un mois différent"]],
+  ["argent", "Rentrées d'argent", ["Argent", "Autres rentrées", "Objets vendus", "Un mois différent"]],
   ["charges", "Charges", ["Charges"]],
-  ["places", "Placements", ["Investissements", "Objets vendus"]],
-  ["dettes", "Dettes et prêts", ["Dettes", "Prêts", "On me doit"]],
-  ["petites", "Petites dépenses", ["Petites dépenses"]],
-  ["demandes", "Demandes reçues", ["Demandes reçues"]],
+  ["places", "Placements", ["Investissements"]],
+  ["dettes", "Dettes et prêts", ["Dettes actuelles", "Prêts", "On me doit"]],
+  ["petites", "Dépenses", ["Dépenses"]],
+  ["demandes", "Ajouts par l'IA", ["Ajouts par l'IA"]],
   ["apparence", "Apparence", ["Apparence"]],
   ["profil", "Profil et données", ["Remise à zéro"]],
 ];
@@ -86,28 +86,27 @@ function summaryFor(id) {
   }
   if (id === "argent") {
     const n = namedCount(data.incomes, "label");
+    const sales = namedCount(data.sales, "label");
     const bits = ["Salaire " + E.eur(data.salary || 0)];
     if (n) bits.push(n + " rentrée" + (n > 1 ? "s" : ""));
+    if (sales) bits.push(sales + " vente" + (sales > 1 ? "s" : ""));
     return bits.join(" · ");
   }
   if (id === "places") {
     const placed = namedCount(data.investments, "name");
-    const sales = namedCount(data.sales, "label");
-    const bits = [];
-    if (placed) bits.push(placed + " placement" + (placed > 1 ? "s" : ""));
-    if (sales) bits.push(sales + " vente" + (sales > 1 ? "s" : ""));
-    return bits.join(" · ") || "Rien de placé";
+    if (!placed) return "Rien de placé";
+    return placed + " placement" + (placed > 1 ? "s" : "");
   }
   if (id === "dettes") {
     const debts = (data.debts || []).filter((row) => String(row.person || "").trim());
+    const openDebts = debts.filter((row) => !row.settled);
+    const past = debts.length - openDebts.length;
     const loans = (data.loans || []).filter((row) => String(row.label || "").trim());
-    const n = debts.length + loans.length;
-    const total = E.round2(
-      debts.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
-      + loans.reduce((sum, row) => sum + (Number(row.amount) || 0), 0)
-    );
-    if (!n) return "Aucune dette";
-    return n + (n > 1 ? " dettes" : " dette") + " · " + E.eur(total);
+    const bits = [];
+    if (openDebts.length) bits.push(openDebts.length + " en cours");
+    if (past) bits.push(past + " réglée" + (past > 1 ? "s" : ""));
+    if (loans.length) bits.push(loans.length + " prêt" + (loans.length > 1 ? "s" : ""));
+    return bits.join(" · ") || "Aucune dette";
   }
   if (id === "petites") {
     const rules = (data.groupRules || []).filter((rule) => String(rule.label || "").trim());
@@ -115,7 +114,7 @@ function summaryFor(id) {
     if (!rules.length) return "Aucun mot";
     return rules.length + " catégorie" + (rules.length > 1 ? "s" : "") + " · " + words + " mot" + (words > 1 ? "s" : "");
   }
-  if (id === "demandes") return "Dossier d’import";
+  if (id === "demandes") return "Dépenses envoyées par l’assistant";
   if (id === "apparence") {
     const look = readLook();
     const theme = THEMES.find((item) => item.id === look.theme);
@@ -177,6 +176,11 @@ function dressFolds() {
   dressNowCards(view);
   dressHints(view);
   if (state.page !== "settings") return;
+  view.querySelectorAll(".subfold").forEach((past) => {
+    const section = past.parentElement;
+    const actions = section && section.querySelector(":scope > .actions");
+    if (actions) section.insertBefore(past, actions);
+  });
   const sections = [...view.querySelectorAll("section.section")];
   if (!sections.length) return;
   const known = foldLookup();
@@ -186,6 +190,7 @@ function dressFolds() {
     const heading = section.querySelector("h2");
     const name = heading ? heading.textContent.trim() : "";
     const group = known[name] || { id: "autre-" + name, title: name || "Autre" };
+    if (heading && name === "Objets vendus") heading.textContent = "Ventes";
     if (!buckets.has(group.id)) {
       buckets.set(group.id, { id: group.id, title: group.title, sections: [], help: "" });
       order.push(group.id);
@@ -253,9 +258,24 @@ function makeInfo(text) {
   return btn;
 }
 
+function hideHint(el) {
+  if (!el || el.dataset.hinted) return;
+  el.dataset.hinted = "1";
+  el.classList.add("hint-src");
+}
+
 function dressHints(root) {
   if (!root) return;
-  root.querySelectorAll("p.help, .hero .sub, .side-foot em, .note").forEach((el) => {
+  document.querySelectorAll(".side-foot em").forEach(hideHint);
+  root.querySelectorAll(".hero .sub, .side-foot em, section.section > p.help, .charge .note").forEach((el) => {
+    if (el.classList.contains("inbox-path") || el.classList.contains("inbox-error") || el.classList.contains("inbox-default")) return;
+    if (el.classList.contains("note")) {
+      el.dataset.hinted = "1";
+      return;
+    }
+    hideHint(el);
+  });
+  root.querySelectorAll("p.help, .note").forEach((el) => {
     if (el.dataset.hinted) return;
     if (el.classList.contains("inbox-path") || el.classList.contains("inbox-error") || el.classList.contains("inbox-default")) return;
     const text = el.textContent.replace(/\s+/g, " ").trim();
@@ -263,16 +283,18 @@ function dressHints(root) {
     el.dataset.hinted = "1";
     el.classList.add("hint-src");
     const btn = makeInfo(text);
-    if (btn) el.after(btn);
+    if (!btn) return;
+    const add = el.previousElementSibling;
+    if (add && add.classList.contains("add-spend")) {
+      add.appendChild(btn);
+      return;
+    }
+    if (el.closest(".foldable")) return;
+    const card = el.closest("article.card");
+    const h2 = card && card.querySelector(":scope > h2");
+    if (h2 && !h2.querySelector(".info")) h2.appendChild(btn);
+    else if (!h2) el.after(btn);
   });
-  const foot = document.querySelector(".side-foot em");
-  if (foot && !foot.dataset.hinted) {
-    const text = foot.textContent.replace(/\s+/g, " ").trim();
-    foot.dataset.hinted = "1";
-    foot.classList.add("hint-src");
-    const btn = makeInfo(text);
-    if (btn) foot.after(btn);
-  }
 }
 
 function render() {
@@ -1051,7 +1073,34 @@ function onField(event) {
   refreshSide(allRows());
 }
 
+function installThemes() {
+  THEMES.splice(0, THEMES.length,
+    { id: "graphite", name: "Graphite", font: "Inter", note: "Sombre. Chartreuse." },
+    { id: "encre", name: "Encre", font: "Inter", note: "Sombre. Encre et teal." },
+    { id: "noyer", name: "Noyer", font: "Inter", note: "Sombre. Noyer et cuivre." },
+    { id: "neige", name: "Neige", font: "Inter", note: "Clair. Blanc et bleu." },
+    { id: "sable", name: "Sable", font: "Inter", note: "Clair. Sable et brun." },
+    { id: "sauge", name: "Sauge", font: "Inter", note: "Clair. Sauge et vert." }
+  );
+  readLook = function () {
+    let look = {};
+    try { look = JSON.parse(localStorage.getItem("budget-look") || "{}") || {}; } catch (err) { look = {}; }
+    look.theme = E.canonTheme(look.theme);
+    look.mode = "light";
+    return look;
+  };
+  const paintModalBase = paintModal;
+  paintModal = function () {
+    paintModalBase();
+    const note = document.querySelector("#modal p");
+    if (note && /apparence|Défaut|clair/i.test(note.textContent)) {
+      note.textContent = "Six apparences. Le choix reste sur cet ordinateur.";
+    }
+  };
+}
+
 async function boot() {
+  installThemes();
   let loaded = null;
   try {
     if (window.budgetAPI) loaded = await window.budgetAPI.load();

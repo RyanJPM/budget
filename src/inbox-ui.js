@@ -104,8 +104,8 @@
       section.className = "section";
       section.id = "inbox-settings";
       section.innerHTML = [
-        "<h2>Demandes reçues</h2>",
-        "<p class=\"help\">Ce dossier est lu au démarrage, puis environ chaque minute. Pointe-le vers un dossier synchronisé par Google Drive pour ordinateur : l’assistant y dépose un fichier JSON par demande. Au retour, la dépense est déjà dans le profil.</p>",
+        "<h2>Ajouts par l'IA</h2>",
+        "<p class=\"help\">L’assistant IA dépose ici les dépenses à ajouter. Ce dossier est lu au démarrage, puis environ chaque minute. Pointe-le vers un dossier synchronisé par Google Drive pour ordinateur. Au retour, la dépense est déjà dans le profil.</p>",
         "<p class=\"help inbox-path\"></p>",
         "<p class=\"help inbox-default\">C’est le dossier par défaut, à côté du budget.</p>",
         "<p class=\"help inbox-error\" hidden></p>",

@@ -17,17 +17,29 @@
         document.documentElement.dataset.mode = "light";
       }
     })();
-  </script>
-  <link rel="stylesheet" href="styles.css">
+    </script>
+    <script>
+      (function () {
+        var keep = { graphite: 1, encre: 1, noyer: 1, neige: 1, sable: 1, sauge: 1 };
+        try {
+          var look = JSON.parse(localStorage.getItem("budget-look") || "{}");
+          document.documentElement.dataset.theme = keep[look.theme] ? look.theme : "graphite";
+        } catch (e) {
+          document.documentElement.dataset.theme = "graphite";
+        }
+        document.documentElement.dataset.mode = "light";
+      })();
+    </script>
+    <link rel="stylesheet" href="styles.css">
 </head>
 <body>
   <div class="app">
     <aside>
       <div class="brand">
         <svg viewBox="0 0 32 32" aria-hidden="true">
-          <rect width="32" height="32" rx="8" fill="#4F46E5"/>
-          <circle cx="16" cy="16" r="9" fill="#fff"/>
-          <circle cx="16" cy="16" r="4.5" fill="#4F46E5"/>
+          <rect width="32" height="32" rx="8" fill="var(--accent)"/>
+          <circle cx="16" cy="16" r="9" fill="var(--sidebar)"/>
+          <circle cx="16" cy="16" r="4.5" fill="var(--accent)"/>
         </svg>
         <div>
           <strong>Budget</strong>
@@ -35,11 +47,11 @@
         </div>
       </div>
       <nav>
-        <button type="button" data-page="now">Ce mois</button>
-        <button type="button" data-page="spend">Dépenses</button>
-        <button type="button" data-page="forecast">Prévision</button>
-        <button type="button" data-page="history">Historique</button>
-        <button type="button" data-page="settings">Réglages</button>
+        <button type="button" data-page="now"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M8 3.5V7M16 3.5V7M4 10h16"/></svg><span>Ce mois</span></button>
+        <button type="button" data-page="spend"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="18" height="13" rx="2"/><path d="M3 10h18M16 15h2"/></svg><span>Dépenses</span></button>
+        <button type="button" data-page="forecast"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 16.5 9 11l3.2 3.2L20 7"/><path d="M14.5 7H20v5.5"/></svg><span>Prévision</span></button>
+        <button type="button" data-page="history"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="M12 8v4.5l2.8 1.6"/><path d="M5.5 5.2 4 8.2l3-.6"/></svg><span>Historique</span></button>
+        <button type="button" data-page="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 3.5v2.2M12 18.3v2.2M3.5 12h2.2M18.3 12h2.2M5.8 5.8l1.6 1.6M16.6 16.6l1.6 1.6M18.2 5.8l-1.6 1.6M7.4 16.6l-1.6 1.6"/></svg><span>Réglages</span></button>
       </nav>
       <div class="side-foot">
         <span id="side-month"></span>
