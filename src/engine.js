@@ -134,6 +134,8 @@
       data.chargesReady = true;
     }
     migrateLegacy(data);
+    if (data.overdraft == null || data.overdraft === "" || !Number.isFinite(Number(data.overdraft))) data.overdraft = 0;
+    else data.overdraft = round2(Math.max(0, Number(data.overdraft)));
     return moved;
   }
 
@@ -233,6 +235,7 @@
     return {
       salary: 0,
       floor: 150,
+      overdraft: 0,
       start: monthId(now),
       charges: [],
       sales: [],
@@ -386,6 +389,9 @@
     const keep = floor === null || floor === undefined || floor === "" || !Number.isFinite(Number(floor))
       ? 150
       : Number(floor);
+    const overdraft = data.overdraft == null || data.overdraft === "" || !Number.isFinite(Number(data.overdraft))
+      ? 0
+      : round2(Math.max(0, Number(data.overdraft)));
     const carryOff = !!(opts && opts.carry === false);
     const rows = [];
 
@@ -477,6 +483,8 @@
       spent = round2(spent);
       installments = round2(installments);
       let cash = round2(cash0 - spent);
+      /* Les remboursements se calculent avant les dépenses : une dépense ne les réduit plus. */
+      let planCash = round2(cash0);
 
       const closes = openings.slice();
       const debtRows = [];
@@ -502,7 +510,7 @@
         const capBlank = debt.cap === null || debt.cap === undefined || debt.cap === "" || Number(debt.cap) === 0;
         const cap = capBlank ? 999999999 : Number(debt.cap);
         const left = round2(Math.max(0, open - credit));
-        const room = round2(Math.max(0, cash - keep));
+        const room = round2(Math.max(0, planCash - keep));
         let pay = 0;
         if (!debt.pause && !blocked && !notYet && !debt.settled) {
           if (debt.mode === "Solde entier") {
@@ -512,7 +520,7 @@
           }
         }
         const close = round2(Math.max(0, open - credit - pay));
-        cash = round2(cash - pay);
+        planCash = round2(planCash - pay);
         closes[d] = close;
         cashPaid = round2(cashPaid + pay);
         creditPaid = round2(creditPaid + credit);
@@ -532,6 +540,7 @@
         });
       }
       carried = closes;
+      cash = round2(planCash - spent);
       const cmp = cmpMonth(ym, now);
       rows.push({
         y: ym.y,
@@ -564,6 +573,7 @@
         encore: round2(debtRows.reduce((sum, row) => sum + row.close, 0)),
         debts: debtRows,
         floor: keep,
+        overdraft,
       });
       if (carryOff && i > 0 && "_holdReste" in rows[i - 1]) {
         rows[i - 1].reste = rows[i - 1]._holdReste;

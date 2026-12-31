@@ -1,12 +1,15 @@
        const cash0 = round2(income - charges - extra);
        const expensesDetail = [];
        let spent = 0;
-@@ -375,14 +428,21 @@
+@@ -375,16 +428,23 @@
        });
        spent = round2(spent);
        installments = round2(installments);
 -      let cash = round2(cash0 - spent);
 +      let cash = round2(cash0 - spent - placed);
+       /* Les remboursements se calculent avant les dépenses : une dépense ne les réduit plus. */
+-      let planCash = round2(cash0);
++      let planCash = round2(cash0 - placed);
  
        const closes = openings.slice();
        const debtRows = [];

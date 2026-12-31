@@ -56,6 +56,19 @@ function signed(n) {
   return { text: E.eur(0), cls: "" };
 }
 
+function resteTone(row) {
+  if (!row) return "";
+  if (row.reste < -0.001) return "neg";
+  if (row.reste < row.floor - 0.001) return "low";
+  return "";
+}
+
+function overdraftBanner(row) {
+  const limit = Number(row && row.overdraft) || 0;
+  if (!(limit > 0.001) || !(row.reste < -limit - 0.001)) return "";
+  return `<div class="banner warn">Découvert : le reste ${esc(E.eur(row.reste))} passe sous −${esc(E.eur(limit))}.</div>`;
+}
+
 function carryOn() {
   try {
     return localStorage.getItem("budget-carry") !== "off";
@@ -171,7 +184,9 @@ function refreshSide(rows) {
   document.getElementById("side-month").textContent = current.label;
   const resteEl = document.getElementById("side-reste");
   resteEl.textContent = E.eur(current.reste);
-  resteEl.classList.toggle("low", current.reste < current.floor - 0.001);
+  const tone = resteTone(current);
+  resteEl.classList.toggle("low", tone === "low");
+  resteEl.classList.toggle("neg", tone === "neg");
   const select = document.getElementById("profile-select");
   if (select && state.store) {
     const signature = state.store.profiles.map((profile) => profile.id + ":" + profile.name).join("|") + "#" + state.store.activeId;
@@ -424,7 +439,7 @@ function renderNow(rows) {
   const index = rows.findIndex((item) => item.id === row.id);
   const next = rows[index + 1];
   const lines = ledger(row);
-  const low = row.reste < row.floor - 0.001;
+  const tone = resteTone(row);
   const chip = row.status === "current" ? "Maintenant" : row.status === "past" ? "Passé" : "À venir";
   return `
     <section class="hero">
@@ -437,14 +452,15 @@ function renderNow(rows) {
           <span class="chip ${esc(row.status)}">${chip}</span>
           ${row.status === "current" ? "" : '<button type="button" class="text-btn" data-action="month" data-dir="0">Aujourd’hui</button>'}
         </div>
-        <p class="reste ${low ? "low" : ""}">${esc(E.eur(row.reste))}</p>
-        <p class="sub">${esc(row.payLabel)}, ${esc(E.eur(row.salary))}. Le plan s’arrête avant de descendre sous ${esc(E.eur(row.floor))}. Ce minimum reste à toi.</p>
+        <p class="reste ${tone}">${esc(E.eur(row.reste))}</p>
+        <p class="sub">${esc(row.payLabel)}, ${esc(E.eur(row.salary))}. Les remboursements prévus restent dus. Une dépense peut faire passer le reste sous ${esc(E.eur(row.floor))}, y compris en négatif.</p>
       </div>
       <div class="encore">
         <span>Encore dû</span>
         <strong>${esc(E.eur(row.encore))}</strong>
       </div>
     </section>
+    ${overdraftBanner(row)}
     ${row.status === "future" ? `<div class="banner">Mois à venir. Aujourd’hui, en ${esc(E.currentRow(rows).label)}, il te reste ${esc(E.eur(E.currentRow(rows).reste))}.</div>` : ""}
     ${emptyBudget() && !(state.data.incomes || []).length ? `<div class="banner">Ce profil est vide. Importe un fichier .budget depuis Profil, ou remplis les réglages.</div>` : ""}
     <div class="grid">
@@ -456,10 +472,10 @@ function renderNow(rows) {
           return `<div class="line">
             <span>${esc(line.label)}${ledgerTip(line.label, line.note)}${carryBox}</span>
             <strong class="num ${amount.cls}">${esc(amount.text)}</strong>
-            <strong class="num">${esc(E.eur(line.run))}</strong>
+            <strong class="num ${line.run < -0.001 ? "neg" : ""}">${esc(E.eur(line.run))}</strong>
           </div>`;
         }).join("")}
-        <div class="line total"><span>Reste</span><span></span><strong class="num">${esc(E.eur(row.reste))}</strong></div>
+        <div class="line total"><span>Reste</span><span></span><strong class="num ${tone}">${esc(E.eur(row.reste))}</strong></div>
       </article>
       <div>
         <article class="card">
@@ -471,7 +487,7 @@ function renderNow(rows) {
           <div class="line total"><span>Total</span><span></span><strong class="num">${esc(E.eur(row.charges))}</strong></div>
         </article>
         ${expenseCard(row)}
-        ${next ? `<article class="card next">En ${esc(next.label)}, avec la ${esc(next.payLabel.charAt(0).toLowerCase() + next.payLabel.slice(1))}, reste ${esc(E.eur(next.reste))}.</article>` : ""}
+        ${next ? `<article class="card next">En ${esc(next.label)}, avec la ${esc(next.payLabel.charAt(0).toLowerCase() + next.payLabel.slice(1))}, reste <strong class="${resteTone(next)}">${esc(E.eur(next.reste))}</strong>.</article>` : ""}
       </div>
       <article class="card" style="grid-column: 1 / -1">
         <h2>Dettes</h2>
@@ -516,11 +532,11 @@ function moneyRows(rows) {
     <td>${esc(row.payLabel)}</td>
     <td>${esc(E.eur(row.salary))}</td>
     <td>${esc(E.eur(row.sales || 0))}</td>
-    <td>${esc(E.eur(row.report))}</td>
+    <td class="${row.report < -0.001 ? "neg" : ""}">${esc(E.eur(row.report))}</td>
     <td>${esc(E.eur(row.charges))}</td>
     <td>${esc(E.eur(row.expenses || 0))}</td>
     <td>${esc(E.eur(row.repaid))}</td>
-    <td><strong>${esc(E.eur(row.reste))}</strong></td>
+    <td><strong class="${resteTone(row)}">${esc(E.eur(row.reste))}</strong></td>
     <td>${esc(E.eur(row.encore))}</td>
   </tr>`).join("");
 }
@@ -649,10 +665,11 @@ function renderSettings() {
     </div>
     <section class="section">
       <h2>Argent</h2>
-      <p class="help">Le salaire habituel est touché le mois d’après. Un mois particulier se règle plus bas, dans « Un mois différent ». Minimum vide = 150 €. Écris 0 pour ne rien garder de côté.</p>
+      <p class="help">Le salaire habituel est touché le mois d’après. Un mois particulier se règle plus bas, dans « Un mois différent ». Minimum vide = 150 €. Écris 0 pour ne rien garder de côté. Découvert autorisé : 0 = pas de limite affichée. Un avertissement apparaît si le reste passe sous ce montant. Tu peux toujours ajouter une dépense.</p>
       <div class="fields">
         <label class="field">Salaire habituel ${num("salary", data.salary)}</label>
         <label class="field">Minimum à garder ${num("floor", data.floor, "150")}</label>
+        <label class="field">Découvert autorisé ${num("overdraft", data.overdraft, "0")}</label>
         <label class="field">Premier mois ${month("start", data.start)}</label>
       </div>
     </section>
@@ -682,7 +699,7 @@ function renderSettings() {
     </section>
     <section class="section">
       <h2>Dettes actuelles</h2>
-      <p class="help">L’ordre des cartes est l’ordre de paiement. Plafond vide : pas de limite. Solde entier : seulement si le reste suffit. Seulement après : la personne nommée doit être soldée. Pause arrête le versement. Réglé met la dette à zéro. Le minimum à garder reste dans la poche.</p>
+      <p class="help">L’ordre des cartes est l’ordre de paiement. Plafond vide : pas de limite. Solde entier : seulement si le reste d’avant les dépenses suffit. Seulement après : la personne nommée doit être soldée. Pause arrête le versement. Réglé met la dette à zéro. Le minimum à garder limite les remboursements. Les dépenses peuvent ensuite faire passer le reste en négatif.</p>
       ${pastDebtsHtml(data)}
       ${data.debts.map((debt, i) => debt.settled ? "" : `<article class="debt-card">
         <div class="fields">

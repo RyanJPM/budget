@@ -248,6 +248,7 @@ nav button.active { background: var(--nav-active); color: #fff; }
   font-variant-numeric: tabular-nums;
 }
 .side-foot strong.low { color: var(--low); }
+.side-foot strong.neg { color: var(--rose); }
 .side-foot em { display: block; margin-top: 6px; color: var(--sidebar-muted); font-style: normal; font-size: 11px; }
 
 main { overflow: auto; padding: 32px 40px 48px; min-width: 0; min-height: 0; }
@@ -304,6 +305,8 @@ main > * { width: 100%; max-width: 1040px; margin-left: auto; margin-right: auto
   font-variant-numeric: tabular-nums;
 }
 .reste.low { color: var(--rose); }
+.reste.neg, .num.neg, .side-foot strong.neg, .card.next strong.neg, td.neg, td strong.neg { color: var(--rose); }
+.banner.warn { border: 1px solid var(--rose); color: var(--rose); background: var(--white); }
 .sub { margin: 10px 0 0; color: var(--muted); max-width: 560px; }
 .encore { text-align: right; }
 .encore span { display: block; color: var(--muted); font-size: 12px; }
