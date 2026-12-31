@@ -1,4 +1,4 @@
-         ${next ? `<article class="card next">En ${esc(next.label)}, avec la ${esc(next.payLabel.charAt(0).toLowerCase() + next.payLabel.slice(1))}, reste ${esc(E.eur(next.reste))}.</article>` : ""}
+         ${next ? `<article class="card next">En ${esc(next.label)}, avec la ${esc(next.payLabel.charAt(0).toLowerCase() + next.payLabel.slice(1))}, reste <strong class="${resteTone(next)}">${esc(E.eur(next.reste))}</strong>.</article>` : ""}
        </div>
        <article class="card" style="grid-column: 1 / -1">
 @@ -284,7 +314,7 @@ function renderNow(rows) {
@@ -11,12 +11,12 @@
                ${debt.note ? `<div class="note">${esc(debt.note)}</div>` : ""}
              </div>
 @@ -323,13 +353,14 @@ function moneyRows(rows) {
-     <td>${esc(E.eur(row.report))}</td>
+     <td class="${row.report < -0.001 ? "neg" : ""}">${esc(E.eur(row.report))}</td>
      <td>${esc(E.eur(row.charges))}</td>
      <td>${esc(E.eur(row.expenses || 0))}</td>
 +    <td>${esc(E.eur(row.pot || 0))}</td>
      <td>${esc(E.eur(row.repaid))}</td>
-     <td><strong>${esc(E.eur(row.reste))}</strong></td>
+     <td><strong class="${resteTone(row)}">${esc(E.eur(row.reste))}</strong></td>
      <td>${esc(E.eur(row.encore))}</td>
    </tr>`).join("");
  }

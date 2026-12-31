@@ -65,15 +65,15 @@ index cbd4566..5dd70f6 100644
    const all = state.data.expenses || [];
 @@ -242,6 +270,7 @@ function renderNow(rows) {
          </div>
-         <p class="reste ${low ? "low" : ""}">${esc(E.eur(row.reste))}</p>
-         <p class="sub">${esc(row.payLabel)}, ${esc(E.eur(row.salary))}. Le plan s’arrête avant de descendre sous ${esc(E.eur(row.floor))}. Ce minimum reste à toi.</p>
+         <p class="reste ${tone}">${esc(E.eur(row.reste))}</p>
+         <p class="sub">${esc(row.payLabel)}, ${esc(E.eur(row.salary))}. Les remboursements prévus restent dus. Une dépense peut faire passer le reste sous ${esc(E.eur(row.floor))}, y compris en négatif.</p>
 +        ${row.pot ? `<p class="pot">Placé à part : ${esc(E.eur(row.pot))}. Ce n’est pas sur le compte.</p>` : ""}
        </div>
        <div class="encore">
          <span>Encore dû</span>
 @@ -264,7 +293,7 @@ function renderNow(rows) {
          }).join("")}
-         <div class="line total"><span>Reste</span><span></span><strong class="num">${esc(E.eur(row.reste))}</strong></div>
+         <div class="line total"><span>Reste</span><span></span><strong class="num ${tone}">${esc(E.eur(row.reste))}</strong></div>
        </article>
 -      <div>
 +      <div class="stack">

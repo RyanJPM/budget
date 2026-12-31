@@ -312,3 +312,5 @@ Sauter un mois, sur une dépense, décale un prélèvement : le mois sauté n’
 Une vente se range dans Objets vendus, le mois où l’argent est encaissé. Le minimum à garder reste dans la poche et n’est pas une dépense. Vide, il vaut 150 €. Écris 0 pour ne rien garder.
 
 Le bouton Design, en bas, propose Défaut, trois apparences claires et trois sombres. Clair et sombre ne concernent que Défaut. Ce choix reste sur l’ordinateur, il n’est pas dans le fichier de profil.
+
+Les remboursements prévus du mois restent dus. Une dépense peut faire passer le reste en négatif, et ce négatif se reporte au mois suivant si le report est allumé. Dans Réglages, Découvert autorisé affiche un avertissement sous ce montant. 0 = pas de limite affichée. La saisie reste possible.
